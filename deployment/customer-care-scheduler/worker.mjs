@@ -1,3 +1,5 @@
+import { shouldRun } from "../shared/due-gate.mjs";
+
 export async function invokeCareWorker(env, request = fetch) {
   const target = new URL(env.CUSTOMER_CARE_WORKER_URL);
   if (target.href !== "https://www.calacot.com/api/customer-care/worker" ||
@@ -19,7 +21,9 @@ export async function invokeCareWorker(env, request = fetch) {
 }
 
 const scheduler = {
-  async scheduled(_controller, env) {
+  async scheduled(controller, env) {
+    const gate = await shouldRun("care", controller, env);
+    if (!gate.run) return;
     await invokeCareWorker(env);
   },
 };

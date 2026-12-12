@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { sql } from "drizzle-orm";
 import type { CreateEmailOptions } from "resend";
 import { db } from "@/database/db";
+import { publishDue } from "@/lib/background/due";
 import { getEmailClient } from "@/lib/email/client";
 import { sendWhatsAppTemplate } from "@/lib/whatsapp/client";
 import { getWhatsAppConfig } from "@/lib/whatsapp/config";
@@ -376,5 +377,12 @@ export async function runSalesWorker(limit = 5) {
     )
   ).rows;
   console.info("sales_outbox_metrics", { processed, metrics });
+  // Tell the scheduler when the next job becomes claimable (a retry's available_at, or a lease expiry).
+  const next = (
+    await db.execute<{ due_ms: number | string | null }>(
+      sql`SELECT (extract(epoch FROM min(CASE WHEN status='processing' THEN lease_expires_at ELSE available_at END))*1000)::float8 AS due_ms FROM automation_outbox WHERE organization_id=${org} AND event_type='sales.delivery' AND attempts<8 AND status IN('pending','failed','processing')`,
+    )
+  ).rows[0]?.due_ms;
+  await publishDue("sales", next == null ? null : new Date(Number(next)));
   return { processed, metrics };
 }

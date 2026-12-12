@@ -2,6 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { sendNotification, setVapidDetails } from "web-push";
 import { db } from "@/database/db";
+import { publishDue } from "@/lib/background/due";
 import { effectiveGrants, liveMembership } from "@/lib/sales/permissions";
 import { notificationFeed } from "./notification-feed";
 
@@ -16,7 +17,7 @@ export async function runPushWorker() {
     SELECT s.endpoint,s.clerk_user_id,s.p256dh,s.auth,s.created_at::text,m.status,m.employee_eligibility
     FROM staff_push_subscriptions s LEFT JOIN staff_memberships m ON m.organization_id=s.organization_id AND m.clerk_user_id=s.clerk_user_id
     WHERE s.organization_id=${org} ORDER BY s.updated_at LIMIT 100`);
-  let sent = 0, checked = 0;
+  let sent = 0, checked = 0, retry = false;
   const started = Date.now();
   for (const sub of subscriptions.rows) {
     if (Date.now() - started > 40000) break;
@@ -44,9 +45,16 @@ export async function runPushWorker() {
       } catch (error) {
         const status = (error as { statusCode?: number }).statusCode;
         if (status === 404 || status === 410) await db.execute(sql`DELETE FROM staff_push_subscriptions WHERE endpoint=${sub.endpoint}`);
-        else for (const id of claimed) await db.execute(sql`DELETE FROM staff_push_deliveries WHERE endpoint=${sub.endpoint} AND event_id=${id}`);
+        else {
+          for (const id of claimed) await db.execute(sql`DELETE FROM staff_push_deliveries WHERE endpoint=${sub.endpoint} AND event_id=${id}`);
+          retry = true;
+        }
       }
     }
   }
+  // New activity starts this worker straight away (lib/background/kick.ts); the scheduler only needs
+  // to come back for sends that failed and were released for a retry, or subscriptions not reached.
+  const unfinished = retry || checked < subscriptions.rows.length;
+  await publishDue("push", unfinished ? new Date(Date.now() + 60_000) : null);
   return { checked, sent };
 }

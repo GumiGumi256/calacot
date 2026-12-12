@@ -4,7 +4,8 @@ import { after } from "next/server";
  * Immediate background delivery.
  *
  * Sales emails/WhatsApp (automation_outbox) and staff push notifications are durable: the external
- * once-a-minute schedulers (deployment/*-scheduler) recover anything missed and retry failures.
+ * schedulers (deployment/*-scheduler, woken only when lib/background/due.ts says work is due) recover
+ * anything missed and retry failures.
  * Waiting for the scheduler makes sending lag, so every successful admin write also starts the
  * workers right after its response. The queues' leases (FOR UPDATE SKIP LOCKED) make overlapping
  * runs with the scheduler safe.
