@@ -29,14 +29,14 @@ only when a value changes (the free plan allows 1,000 writes a day).
 
 ## Setup
 
-1. Create the namespace once: `npx wrangler kv namespace create calacot-scheduler-state`.
-2. Put the returned id in place of `REPLACE_WITH_SCHEDULER_STATE_NAMESPACE_ID` in all three
-   `wrangler.jsonc` files. Deploying fails until this is done.
-3. Create a Cloudflare API token with only the **Workers KV Storage: Edit** permission on this account.
-4. In Vercel (production), set `CLOUDFLARE_ACCOUNT_ID` (the `account_id` in `wrangler.jsonc`),
-   `SCHEDULER_KV_NAMESPACE_ID` (the id from step 1) and `SCHEDULER_KV_API_TOKEN` (the token), then
+1. The `calacot-scheduler-state` namespace exists (created December 2026), and its id is in all three
+   `wrangler.jsonc` files. On a new account, create one with
+   `npx wrangler kv namespace create calacot-scheduler-state` and replace the id.
+2. Create a Cloudflare API token with only the **Workers KV Storage: Edit** permission on this account.
+3. In Vercel (production), set `CLOUDFLARE_ACCOUNT_ID` (the `account_id` in `wrangler.jsonc`),
+   `SCHEDULER_KV_NAMESPACE_ID` (the namespace id in `wrangler.jsonc`) and `SCHEDULER_KV_API_TOKEN` (the token), then
    redeploy the app.
-5. Run `npx wrangler deploy` in each of the three scheduler folders.
+4. Run `npx wrangler deploy` in each of the three scheduler folders.
 
 To check it works, open the KV namespace in the Cloudflare dashboard: after a worker run each
 `due:*` key should read `none` or a time. Scheduler logs show no calls while the queues are idle.

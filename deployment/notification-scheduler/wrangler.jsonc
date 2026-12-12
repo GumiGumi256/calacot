@@ -7,9 +7,8 @@
   // Ticks every minute but calls the app only when SCHEDULER_STATE says work is due
   // (deployment/shared/due-gate.mjs). The second cron is the safety run; keep it equal to SAFETY_CRON.
   "triggers": { "crons": ["* * * * *", "17 */3 * * *"] },
-  // Shared by all three schedulers. Replace the placeholder with the namespace id from
-  // `npx wrangler kv namespace create calacot-scheduler-state` before deploying.
-  "kv_namespaces": [{ "binding": "SCHEDULER_STATE", "id": "REPLACE_WITH_SCHEDULER_STATE_NAMESPACE_ID" }],
+  // Shared by all three schedulers: the calacot-scheduler-state namespace.
+  "kv_namespaces": [{ "binding": "SCHEDULER_STATE", "id": "d78dcc99d10a4aa081b88bbda3459b79" }],
   "vars": { "NOTIFICATION_WORKER_URL": "https://www.calacot.com/api/notifications/worker" },
   "observability": { "enabled": true }
   // Configure NOTIFICATION_WORKER_SECRET as a Cloudflare secret.
