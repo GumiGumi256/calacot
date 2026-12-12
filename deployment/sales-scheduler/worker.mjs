@@ -1,3 +1,5 @@
+import { shouldRun } from "../shared/due-gate.mjs";
+
 export async function invokeSalesWorker(env, request = fetch) {
   const target = new URL(env.SALES_WORKER_URL);
   if (target.href !== "https://www.calacot.com/api/sales/worker" ||
@@ -18,7 +20,9 @@ export async function invokeSalesWorker(env, request = fetch) {
 }
 
 export default {
-  async scheduled(_controller, env) {
+  async scheduled(controller, env) {
+    const gate = await shouldRun("sales", controller, env);
+    if (!gate.run) return;
     await invokeSalesWorker(env);
   },
 };

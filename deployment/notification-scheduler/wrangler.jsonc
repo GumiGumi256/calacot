@@ -4,7 +4,11 @@
   "account_id": "55d48ef7e326d2f25455491b531f4e66",
   "compatibility_date": "2026-10-14",
   "workers_dev": false,
-  "triggers": { "crons": ["0 * * * *"] },
+  // Ticks every minute but calls the app only when SCHEDULER_STATE says work is due
+  // (deployment/shared/due-gate.mjs). The second cron is the safety run; keep it equal to SAFETY_CRON.
+  "triggers": { "crons": ["* * * * *", "17 */3 * * *"] },
+  // Shared by all three schedulers: the calacot-scheduler-state namespace.
+  "kv_namespaces": [{ "binding": "SCHEDULER_STATE", "id": "d78dcc99d10a4aa081b88bbda3459b79" }],
   "vars": { "NOTIFICATION_WORKER_URL": "https://www.calacot.com/api/notifications/worker" },
   "observability": { "enabled": true }
   // Configure NOTIFICATION_WORKER_SECRET as a Cloudflare secret.

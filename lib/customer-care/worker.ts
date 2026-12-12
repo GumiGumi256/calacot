@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/database/db";
+import { publishDue } from "@/lib/background/due";
 import { careConversations, careJobs } from "@/database/customer-care-schema";
 import { whatsappContacts, whatsappMessages } from "@/database/schema";
 import {
@@ -344,8 +345,10 @@ async function processJob(job: CareJob) {
 }
 
 export async function runCareWorker(limit = 3) {
-  if (process.env.CUSTOMER_CARE_ENABLED !== "true")
+  if (process.env.CUSTOMER_CARE_ENABLED !== "true") {
+    await publishDue("care", null);
     return { processed: 0, disabled: true };
+  }
   // Final-attempt crashes must not permanently block later messages from the same phone.
   await db.execute(reapDeadJobsQuery());
   let processed = 0;
@@ -380,5 +383,15 @@ export async function runCareWorker(limit = 3) {
         );
     }
   }
+  // Tell the scheduler when the next job becomes claimable (a retry's available_at, or a lease expiry).
+  const next = (
+    await db.execute<{ due_ms: number | string | null }>(
+      sql`SELECT (extract(epoch FROM min(CASE WHEN state='processing' THEN lease_until ELSE available_at END))*1000)::float8 AS due_ms FROM care_jobs WHERE state IN ('queued','processing') AND attempts<5`,
+    )
+  ).rows[0]?.due_ms;
+  await publishDue("care", next == null ? null : new Date(Number(next)));
+  // Replies, handoffs and leads written here are staff notifications; the WhatsApp webhook's own kick may
+  // have run the push worker before they existed, so ask the notification scheduler to look next minute.
+  if (processed > 0) await publishDue("push", new Date());
   return { processed };
 }
