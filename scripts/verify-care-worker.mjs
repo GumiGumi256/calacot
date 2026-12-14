@@ -32,8 +32,8 @@ await build({
   } }],
 });
 const { GET, POST } = createRequire(import.meta.url)("../tmp/care-worker-test/route.cjs");
-const request = (method, secret) => new Request("https://example.test/api/customer-care/worker", {
-  method, headers: secret ? { authorization: `Bearer ${secret}` } : {},
+const request = (method, secret, gated = true) => new Request("https://example.test/api/customer-care/worker", {
+  method, headers: { ...(secret ? { authorization: `Bearer ${secret}` } : {}), ...(gated ? { "x-calacot-scheduler": "due-gate" } : {}) },
 });
 delete process.env.CRON_SECRET;
 assert.equal((await GET(request("GET"))).status, 401);
@@ -45,4 +45,24 @@ assert.deepEqual(globalThis.__careWorkerCalls, []);
 assert.equal((await GET(request("GET", cron))).status, 200);
 assert.equal((await POST(request("POST", worker))).status, 200);
 assert.deepEqual(globalThis.__careWorkerCalls, [5, 5]);
+
+// A call without the due-gate header (a scheduler deployed before it) only runs at minute 0 (UTC).
+const before = new Date().getUTCMinutes();
+const ungated = await POST(request("POST", worker, false));
+if (new Date().getUTCMinutes() === before) {
+  assert.equal(ungated.status, 200);
+  if (before === 0) assert.deepEqual(globalThis.__careWorkerCalls, [5, 5, 5]);
+  else {
+    assert.deepEqual(await ungated.json(), { processed: 0, skipped: "ungated_scheduler_off_hour" });
+    assert.deepEqual(globalThis.__careWorkerCalls, [5, 5]);
+  }
+}
+assert.equal((await POST(request("POST", cron, false))).status, 401);
+
+await build({ entryPoints: ["lib/background/scheduler-gate.ts"], outfile: "tmp/care-worker-test/gate.cjs", bundle: true, platform: "node", format: "cjs" });
+const { isUngatedOffHourCall } = createRequire(import.meta.url)("../tmp/care-worker-test/gate.cjs");
+const bare = new Request("https://example.test/"), gatedReq = new Request("https://example.test/", { headers: { "x-calacot-scheduler": "due-gate" } });
+assert.equal(isUngatedOffHourCall(bare, new Date(Date.UTC(2026, 11, 14, 5, 0, 30))), false);
+assert.equal(isUngatedOffHourCall(bare, new Date(Date.UTC(2026, 11, 14, 5, 1))), true);
+assert.equal(isUngatedOffHourCall(gatedReq, new Date(Date.UTC(2026, 11, 14, 5, 1))), false);
 console.log("PASS: scheduler destination, authentication, failures, disabled detection and bounded worker batches.");

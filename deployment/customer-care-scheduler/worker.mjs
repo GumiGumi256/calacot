@@ -8,7 +8,7 @@ export async function invokeCareWorker(env, request = fetch) {
   const response = await request(target, {
     method: "POST",
     redirect: "manual",
-    headers: { authorization: `Bearer ${env.CUSTOMER_CARE_WORKER_SECRET}` },
+    headers: { authorization: `Bearer ${env.CUSTOMER_CARE_WORKER_SECRET}`, "x-calacot-scheduler": "due-gate" },
     signal: AbortSignal.timeout(175000),
   });
   if (!response.ok) {

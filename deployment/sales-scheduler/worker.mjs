@@ -8,7 +8,7 @@ export async function invokeSalesWorker(env, request = fetch) {
   const response = await request(target, {
     method: "POST",
     redirect: "manual",
-    headers: { authorization: `Bearer ${env.SALES_WORKER_SECRET}` },
+    headers: { authorization: `Bearer ${env.SALES_WORKER_SECRET}`, "x-calacot-scheduler": "due-gate" },
     signal: AbortSignal.timeout(60000),
   });
   if (!response.ok) {
