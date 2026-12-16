@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { RecordDocuments } from "@/components/documents/record-documents";
-import { clientDetail } from "@/lib/sales/reads";
+import { cachedClientAccount, clientDetail } from "@/lib/sales/reads";
+import { kampalaToday } from "@/lib/sales/statement";
+import { ClientAccount } from "@/components/sales/client-account";
 import { clientSchema, divisions } from "@/lib/sales/contracts";
 import type { z } from "zod";
 import { ClientForm } from "@/components/sales/client-form";
@@ -26,6 +28,10 @@ export default async function Page({
   const d = await clientDetail(id),
     c = d.client;
   const address = (c.billing_address || {}) as Record<string, string>;
+  // The full account needs both invoice and payment access, like the statement download.
+  const account = d.permissions.includes("invoices_read") && d.permissions.includes("payments_read")
+    ? await cachedClientAccount(d.organizationId, id, kampalaToday())
+    : null;
   const initial: z.input<typeof clientSchema> = {
     id,
     kind: c.kind === "company" ? "company" : "individual",
@@ -80,13 +86,14 @@ export default async function Page({
               </li>
             ))}
           </ul>
-          {d.balances.map((b) => (
+          {!account && d.balances.map((b) => (
             <p key={String(b.currency)}>
               {String(b.currency)} outstanding: {String(b.balance)}
             </p>
           ))}
         </CardContent>
       </Card>
+      {account && <ClientAccount clientId={id} account={account} />}
       {[
         {
           title: "Projects",

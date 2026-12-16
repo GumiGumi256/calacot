@@ -5,7 +5,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { db } from "@/database/db";
-import { approvedPaymentInstructions } from "@/lib/company";
+import { paymentInstructionText } from "@/lib/company";
 import {
   clientSchema,
   projectSchema,
@@ -227,17 +227,7 @@ export async function saveQuote(input: unknown) {
 /** Configuration frozen into every issued commercial document: approved payment instructions and brand. */
 async function documentConfig(organizationId: string, cfg: ReturnType<typeof salesConfig>) {
   const logo = await readFile(`${process.cwd()}/public/calacot-logo.png`);
-  const approved = await approvedPaymentInstructions(organizationId);
-  const instructions = [
-    approved.bank
-      ? `Bank: ${approved.bank.name}; account ${approved.bank.number}; ${approved.bank.account}; ${approved.bank.currency}${approved.bank.swift ? `; SWIFT ${approved.bank.swift}` : ""}`
-      : "",
-    approved.mobile
-      ? `Mobile money: ${approved.mobile.network}; ${approved.mobile.number}; ${approved.mobile.account}; ${approved.mobile.currency}`
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const instructions = await paymentInstructionText(organizationId);
   return {
     ...cfg,
     instructions,

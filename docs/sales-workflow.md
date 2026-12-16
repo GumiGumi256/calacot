@@ -123,6 +123,12 @@ Resend submissions reuse the exact saved HTML/text/attachment/recipient payload 
 
 The worker emits structured `sales_delivery_result` and `sales_outbox_metrics`; mutations emit redacted error/correlation codes, PDFs emit failure IDs, webhooks emit ingestion failure codes. Configure deployment log alerts for dead/uncertain jobs, oldest pending age over 10 minutes, PDF/config failures and bounce/complaint spikes. No staff notifications or DNS changes occur during development. `/admin/deliveries` is the staff queue and per-document panels expose attempts/recovery actions. Keep raw provider errors and tokens out of UI/logs.
 
+## Client statement of account
+
+Each client page has an Account card (for staff who can read invoices and payments): the balance per currency, how much is overdue, money received but not yet applied, payments waiting to be verified, unpaid invoices and the last ten entries. "Download statement" produces a PDF for any period up to today (`/api/sales/clients/<id>/statement?from=&to=`, default 1 January to today).
+
+The statement is kept per currency and never adds currencies together. Issued invoices and completed refunds are charges; confirmed payments (in full, whether or not applied to an invoice) and issued credit notes are credits. Drafts, void documents, payments awaiting verification or rejected, and pending refunds are left out. It shows the opening balance before the period, a running balance and the closing balance; a negative balance means the client is in credit ("CR"). Ageing and the unpaid-invoice list describe today, so they appear only when the period ends today. The closing balance equals the unpaid invoice balances less money not yet applied; `npm run test:client-statement` checks this.
+
 ## Payment reminders
 
 Reminders are off until `PAYMENT_REMINDERS_ENABLED=true`. When on, the sales worker runs `sales_queue_payment_reminders` once a day for each organization, from 08:00 Kampala time (the scheduler wakes for it at 05:00 UTC). It emails the invoice's email contact on the days in `PAYMENT_REMINDER_DAYS`, counted from the due date (default `-3,0,7,14`: three days before, on the day, then one and two weeks late), and every `PAYMENT_REMINDER_REPEAT_DAYS` days after the last of them (default 30; 0 stops repeats). A stage missed because the worker did not run is still sent up to two days late; older stages are dropped rather than sent in a burst.

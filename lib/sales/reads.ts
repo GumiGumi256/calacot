@@ -7,6 +7,7 @@ import { staffContext } from "./permissions";
 import { adminCache } from "@/lib/cache-tags";
 import { listQueries, balanceExpression } from "./queries";
 import type { Entity, ListRow, QueryState } from "./contracts";
+import { readClientStatement, statementPeriod } from "./statement";
 export async function readList(entity: Entity, query: QueryState) {
   const ctx = await staffContext(
     entity === "deliveries" ? "notifications_manage" : `${entity}_read`,
@@ -42,7 +43,7 @@ export async function clientDetail(id: string) {
   if (!z.uuid().safeParse(id).success) notFound();
   const data = await cachedClientDetail(ctx.organizationId, id);
   if (!data) notFound();
-  return { ...data, permissions: ctx.permissions };
+  return { ...data, permissions: ctx.permissions, organizationId: ctx.organizationId };
 }
 async function cachedClientDetail(org: string, id: string) {
   "use cache: remote";
@@ -219,4 +220,13 @@ async function cachedPickers(org: string, clientId: string, search: string) {
     contacts: contacts.rows,
     owners: owners.rows,
   };
+}
+
+/** The account summary on the client page: the last 12 months of activity, with balances and ageing as of today. */
+export async function cachedClientAccount(org: string, clientId: string, today: string) {
+  "use cache: remote";
+  adminCache(org);
+  const from = new Date(`${today}T00:00:00Z`);
+  from.setUTCFullYear(from.getUTCFullYear() - 1);
+  return readClientStatement((query) => db.execute(query), org, clientId, statementPeriod({ from: from.toISOString().slice(0, 10), to: today }, today), today);
 }

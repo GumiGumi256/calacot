@@ -58,3 +58,18 @@ export async function approvedPaymentInstructions(org?: string | null) {
   const saved = r.rows[0]?.payment;
   return saved ? { bank: saved.bank ?? null, mobile: saved.mobile ?? null } : paymentInstructions();
 }
+
+/** The approved payment instructions as the text printed on documents: one line per method. */
+export async function paymentInstructionText(org?: string | null) {
+  const approved = await approvedPaymentInstructions(org);
+  return [
+    approved.bank
+      ? `Bank: ${approved.bank.name}; account ${approved.bank.number}; ${approved.bank.account}; ${approved.bank.currency}${approved.bank.swift ? `; SWIFT ${approved.bank.swift}` : ""}`
+      : "",
+    approved.mobile
+      ? `Mobile money: ${approved.mobile.network}; ${approved.mobile.number}; ${approved.mobile.account}; ${approved.mobile.currency}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
