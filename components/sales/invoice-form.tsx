@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useUnsavedChangesGuard } from "@/components/feedback/use-unsaved-changes";
 import { notify } from "@/components/feedback/notify";
-import { TextField, ChoiceField, FormMessage } from "./form-controls";
+import { TextField, ChoiceField } from "./form-controls";
 import { ProjectForm } from "./project-form";
 import { QuoteLines, customLine, type QuoteLine } from "./quote-lines";
 import { Section } from "./quote-form";
@@ -116,16 +116,17 @@ export function InvoiceForm({
     total = totals(form.items, taxRate).total;
   } catch {}
 
-  function validate() {
-    if (!form.clientId) return "Choose the client to bill.";
-    if (!project) return "Choose the project this invoice is for.";
-    if (!contact) return "Choose a contact with an email address to receive the invoice.";
-    if (!form.title.trim()) return "Give the invoice a title.";
+  /** The first problem, and the form section to scroll to so it can be fixed. */
+  function validate(): [string, string] | null {
+    if (!form.clientId) return ["Choose the client to bill.", "invoice-client"];
+    if (!project) return ["Choose the project this invoice is for.", "invoice-client"];
+    if (!contact) return ["Choose a contact with an email address to receive the invoice.", "invoice-client"];
+    if (!form.title.trim()) return ["Give the invoice a title.", "invoice-details"];
     const undescribed = form.items.findIndex((l) => !l.description.trim());
-    if (undescribed >= 0) return `Line ${undescribed + 1} needs a description.`;
-    if (!total) return "Check the line items: every line needs a quantity above zero and valid amounts, and the total must be above zero.";
-    if (!form.dueOn || form.dueOn < today) return "Choose a due date from today onwards.";
-    return "";
+    if (undescribed >= 0) return [`Line ${undescribed + 1} needs a description.`, "invoice-lines"];
+    if (!total) return ["Check the line items: use numbers only (e.g. 5750000), a quantity above zero, and a total above zero.", "invoice-lines"];
+    if (!form.dueOn || form.dueOn < today) return ["Choose a due date from today onwards.", "invoice-terms"];
+    return null;
   }
 
   function issue() {
@@ -172,8 +173,9 @@ export function InvoiceForm({
         onSubmit={(e) => {
           e.preventDefault();
           const problem = validate();
-          if (problem) setMessage(problem);
-          else setConfirmOpen(true);
+          if (!problem) return setConfirmOpen(true);
+          setMessage(problem[0]);
+          document.getElementById(`${problem[1]}-title`)?.scrollIntoView({ behavior: "smooth", block: "start" });
         }}
       >
         <Section step={1} id="invoice-client" title="Client and project" description="Who you are billing, the project the work belongs to, and who receives the invoice by email.">
@@ -243,13 +245,18 @@ export function InvoiceForm({
           <TextField label="Internal note (optional)" value={form.notes} onChange={(v) => update("notes", v)} hint="Shown to staff on the invoice page, not on the invoice." multiline />
         </Section>
 
-        <FormMessage>{message}</FormMessage>
         {/* Sticky action bar: the total and the issue action stay reachable on long invoices. */}
         <div className="sticky bottom-0 z-10 -mx-(--card-spacing) mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border bg-card/95 px-(--card-spacing) py-3 backdrop-blur-sm supports-[backdrop-filter]:bg-card/85">
           <div className="flex min-w-0 flex-col">
             <span className="type-caption">{form.items.length} line{form.items.length === 1 ? "" : "s"} · total</span>
             <span className="type-metric-sm">{formatMoney(currency, total)}</span>
           </div>
+          {/* Problems show here, beside the action, so they are visible wherever the form is scrolled. */}
+          {message && (
+            <p role="alert" className="order-last basis-full text-sm text-destructive-text sm:order-none sm:basis-auto sm:max-w-md sm:text-right">
+              {message}
+            </p>
+          )}
           <Button type="submit" loading={pending}>
             <SendIcon /> Review and issue
           </Button>
