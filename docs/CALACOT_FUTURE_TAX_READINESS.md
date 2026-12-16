@@ -28,8 +28,13 @@ No invoice, credit note, payment or expense is changed by any Phase 2D structure
 
 1. **Supplier payments (withheld by Calacot):** on disbursement, the applicable rule (professional services, contractors) would split the payment: Dr payable/expense gross, Cr bank net, Cr 2190 WHT payable. A certificate is issued and remittance recorded as a `tax_payments` row linked through `remitted_payment_id`. Supplier balances reconcile because the gross is settled.
 2. **Customer withholding (withheld from Calacot):** today such certificates are claimed only as **income-tax credits** with evidence (Income tax policy IT-3.5). Recording them in the ledger (Dr 1280 WHT receivable, Cr receivable) needs a reviewed change to payment allocation so that customer invoice balances remain correct. Existing invoice balances are not changed.
-   **Update (0035):** invoices can now record tax withheld by a client (`invoice_withholdings`), so the sales balance, statements and reminders treat the invoice as settled. This is a sales-side record with an optional certificate; it does not use `withholding_tax_records` or lift its readiness gate, and it is not an accounting source event. The ledger entry and the income-tax credit claim remain the accountant's decisions; until they are made, accounting receivables still include withheld amounts.
+   **Updates (0035/0037):** invoices can record tax withheld by a client (`invoice_withholdings`), so sales balances, statements and reminders treat that amount as settled. Migration 0037 connects those records to settlement and exact cancellation events in the existing accounting integration. Approved mappings and the current stage govern ledger processing. No mapping is installed and production posting is not activated. Source-to-ledger reconciliation includes active withholding as at the selected date. The dormant `withholding_tax_records` module, eligibility review and income-tax credit claims remain separate.
 3. **Never automatic:** no tax is withheld until the obligation, rate and legal basis are verified and approved.
+
+**Accounting bridge (0037):** customer withholding now has settlement and exact cancellation events in
+the existing accounting integration, with approved mappings, explicit historical capture and as-of
+reconciliation. The migration creates no mappings and does not activate production posting or tax-credit
+claims. See [Client withholding accounting](WITHHOLDING_ACCOUNTING_RECONCILIATION.md).
 
 ## R-4 Decisions needed
 

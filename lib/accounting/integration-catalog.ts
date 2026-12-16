@@ -37,6 +37,8 @@ export const integrationEvents: readonly EventDefinition[] = [
   { type: "disbursement_recorded", label: "Disbursement recorded", stage: "cash", requiresMapping: true, amountKeys: ["amount"], conditionKeys: ["currency", "division", "category", "method", "financeAccountId", "expenseRecognized", "taxTreatment"], reverses: null, taxable: true, source: "expense_disbursements", when: "Money is paid against an approved expense." },
   { type: "disbursement_voided", label: "Disbursement voided", stage: "correction", requiresMapping: false, amountKeys: [], conditionKeys: [], reverses: "disbursement_recorded", taxable: false, source: "expense_disbursements", when: "A recorded disbursement is voided. Its original entry is reversed exactly." },
   { type: "disbursement_reconciled", label: "Disbursement reconciled", stage: "evidence", requiresMapping: false, amountKeys: ["amount"], conditionKeys: ["currency", "method", "financeAccountId"], reverses: null, taxable: false, source: "expense_disbursements", when: "A second person matches a disbursement to a statement. Evidence only unless mapped." },
+  { type: "withholding_recorded", label: "Client tax withholding recorded", stage: "settlement", requiresMapping: true, amountKeys: ["amount"], conditionKeys: ["currency", "division", "billingKind"], reverses: null, taxable: false, source: "invoice_withholdings", when: "A client withholding settles part of an invoice. No cash movement or income-tax credit claim is created." },
+  { type: "withholding_voided", label: "Client tax withholding cancelled", stage: "correction", requiresMapping: false, amountKeys: [], conditionKeys: [], reverses: "withholding_recorded", taxable: false, source: "invoice_withholdings", when: "A withholding is cancelled. Its original settlement entry is reversed exactly." },
 ];
 export const mappableEvents = integrationEvents.filter((e) => !e.reverses);
 export const eventLabel = (t: string) => integrationEvents.find((e) => e.type === t)?.label ?? t.replaceAll("_", " ");
@@ -121,7 +123,7 @@ export function sourceHref(eventType: string, sourceId: string, payload: Record<
   const s = (k: string) => (typeof payload[k] === "string" ? (payload[k] as string) : null);
   switch (eventType) {
     case "invoice_issued": case "invoice_voided": return `/admin/invoices/${sourceId}`;
-    case "credit_note_issued": case "credit_note_voided": case "payment_allocated": case "allocation_reversed": return s("invoiceId") ? `/admin/invoices/${s("invoiceId")}` : null;
+    case "credit_note_issued": case "credit_note_voided": case "payment_allocated": case "allocation_reversed": case "withholding_recorded": case "withholding_voided": return s("invoiceId") ? `/admin/invoices/${s("invoiceId")}` : null;
     case "payment_confirmed": case "refund_completed": return "/admin/payments";
     case "expense_approved": return `/admin/expenses/${sourceId}`;
     default: return s("expenseId") ? `/admin/expenses/${s("expenseId")}` : null;
@@ -129,7 +131,8 @@ export function sourceHref(eventType: string, sourceId: string, payload: Record<
 }
 
 export const reconciliationChecks: Record<string, { label: string; describe: string }> = {
-  receivables: { label: "Invoice receivables", describe: "Issued invoices less credit notes and allocations (plus completed allocation reversals) vs the receivables control account." },
+  withholdingSettlements: { label: "Client withholding settlements", describe: "Recorded withholding less cancellations, traced to settlement and reversal events. This is not the balance of the tax asset account or an income-tax credit claim." },
+  receivables: { label: "Invoice receivables", describe: "Issued invoices less credit notes, allocations and active client withholding (plus completed allocation reversals) vs the receivables control account." },
   unallocatedReceipts: { label: "Unallocated customer funds", describe: "Confirmed payments not yet allocated or refunded vs the unallocated-receipts clearing account." },
   payables: { label: "Supplier liabilities (recognized)", describe: "Expenses whose approval created a liability, less disbursements against them, vs the payables account." },
   outputTax: { label: "Output tax", describe: "Tax on issued invoices less credit notes vs the output-tax account." },

@@ -39,7 +39,7 @@ try {
   const as = (actor, org = "org_a") => { c.actor = actor; c.org = org; };
 
   await mkdir("tmp", { recursive: true });
-  const entry = `export * from "./lib/accounting/actions"; export * from "./lib/accounting/integration-actions"; export * from "./lib/accounting/integration";`;
+  const entry = `export * from "./lib/accounting/actions"; export * from "./lib/accounting/integration-actions"; export * from "./lib/accounting/integration"; export * from "./lib/accounting/withholding";`;
   const bundle = await build({
     stdin: { contents: entry, resolveDir: process.cwd(), loader: "ts" }, bundle: true, platform: "node", format: "cjs", write: false, packages: "external",
     plugins: [{ name: "isolated", setup(b) {
@@ -72,10 +72,14 @@ try {
     const v = await m.readIntegrationWorkspace({});
     assert.deepEqual(v.can, { operate: false, propose: false, approve: false });
     assert.equal(v.stage, "disabled");
+    const withholdingView = await m.readWithholdingAccounting({ filter: "attention" });
+    assert.equal(withholdingView.canOperate, false);
+    assert.equal(withholdingView.canManage, false);
+    assert.deepEqual(withholdingView.rows, []);
     await assert.rejects(m.processIntegrationQueue({}, form({})), /NEXT_NOT_FOUND/);
     await assert.rejects(m.proposeMapping({}, form({ key: key(), eventType: "payment_allocated", description: "Viewer tries to map", treatment: "journal", effectiveFrom: today,
       conditions: "{}", lines: JSON.stringify([{ side: "debit", account: { code: "2140" }, amount: "amount" }, { side: "credit", account: { code: "1200" }, amount: "amount" }]) })), /NEXT_NOT_FOUND/);
-    for (const r of ["sales", "pm"]) { as(r); await assert.rejects(m.readIntegrationWorkspace({}), /NEXT_NOT_FOUND/); await assert.rejects(m.readMappingsPage(), /NEXT_NOT_FOUND/); }
+    for (const r of ["sales", "pm"]) { as(r); await assert.rejects(m.readIntegrationWorkspace({}), /NEXT_NOT_FOUND/); await assert.rejects(m.readMappingsPage(), /NEXT_NOT_FOUND/); await assert.rejects(m.readWithholdingAccounting({}), /NEXT_NOT_FOUND/); }
     as("fin"); assert.deepEqual((await m.readIntegrationWorkspace({})).can, { operate: true, propose: true, approve: false });
     as("adm"); assert.deepEqual((await m.readIntegrationWorkspace({})).can, { operate: true, propose: true, approve: true });
   });
@@ -156,6 +160,7 @@ try {
     assert.match((await m.processIntegrationQueue({}, form({}))).message, /origin/i);
     c.origin = "http://app.test"; c.revoked = true;
     await assert.rejects(m.backfillIntegration({}, form({ key: key() })), /NEXT_NOT_FOUND/);
+    await assert.rejects(m.readWithholdingAccounting({}), /NEXT_NOT_FOUND/);
     c.revoked = false;
     assert.equal((await q("SELECT count(*)::int n FROM accounting_integration_attempts"))[0].n, before);
   });

@@ -194,7 +194,7 @@ export function ProcessQueue({ requestKey, disabled }: { requestKey: string; dis
 export function Backfill({ requestKey }: { requestKey: string }) {
   const [state, action, pending] = useActionState(backfillIntegration, initial);
   return (
-    <FormDialog trigger="Capture historical records" variant="outline" title="Capture historical records" description="Creates an event for every existing issued invoice, credit note, confirmed payment, allocation, completed refund, approved expense and disbursement that does not have one yet. Nothing is posted by this step; events already captured are left unchanged." state={state} action={action} pending={pending} submitLabel="Capture">
+    <FormDialog trigger="Capture historical records" variant="outline" title="Capture historical records" description="Creates missing events for issued invoices, credit notes, confirmed payments, allocations, completed refunds, approved expenses, disbursements, client withholding and their corrections. Nothing is posted by this step; events already captured are left unchanged." state={state} action={action} pending={pending} submitLabel="Capture">
       <input type="hidden" name="key" value={requestKey} />
     </FormDialog>
   );

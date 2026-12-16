@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { FileCheck2Icon, PercentIcon } from "lucide-react";
 import { invoiceWithholdingCommand } from "@/lib/sales/actions";
 import { currencyDecimals, formatDate, formatMoney } from "@/lib/format";
@@ -27,8 +28,8 @@ function suggestion(currency: string, total: string, due: string) {
 }
 
 /** Tax the client withheld from this invoice (for example 6% WHT), settled by their withholding certificate. */
-export function InvoiceWithholding({ invoiceId, currency, total, balance, withholdings, canRecord }: {
-  invoiceId: string; currency: string; total: string; balance: string; withholdings: Withholding[]; canRecord: boolean;
+export function InvoiceWithholding({ invoiceId, currency, total, balance, withholdings, canRecord, canReadAccounting = false }: {
+  invoiceId: string; currency: string; total: string; balance: string; withholdings: Withholding[]; canRecord: boolean; canReadAccounting?: boolean;
 }) {
   const [mode, setMode] = useState<Mode>(null);
   const due = Number(balance);
@@ -74,8 +75,9 @@ export function InvoiceWithholding({ invoiceId, currency, total, balance, withho
         </ul>
       )}
       {active.some((w) => !w.certificate_reference) && (
-        <p className="text-sm text-muted-foreground">Ask the client for the withholding tax certificate. Calacot claims the tax back against its income tax with it.</p>
+        <p className="text-sm text-muted-foreground">Ask the client for the certificate so the accountant can review the evidence and any income-tax credit.</p>
       )}
+      {withholdings.length > 0 && <p className="text-sm text-muted-foreground">Accounting settlement is reviewed separately from the sales balance. {canReadAccounting && <Link className="underline" href={`/admin/accounting/integration/withholdings?invoiceId=${invoiceId}`}>Review accounting events and certificates</Link>}</p>}
       <WithholdingDialog key={mode ? `${mode.kind}-${"item" in mode ? mode.item.id : ""}` : "closed"} mode={mode} onClose={() => setMode(null)}
         invoiceId={invoiceId} currency={currency} due={due} suggested={suggestion(currency, total, balance)} />
     </section>

@@ -84,6 +84,13 @@ Categories are free text today (`lib/finance/options.ts` only suggests values). 
 
 ## 4. Corrections
 
+**Client withholding (0037):** `withholding_recorded` is a mapped settlement event (amount key `amount`,
+conditions `currency`, `division`, `billingKind`) dependent on its invoice issuance. `withholding_voided`
+is an unmapped exact reversal dependent on that settlement. No mapping is installed. An accountant may
+review a debit to the approved withholding receivable account and credit to trade receivables; the
+release makes no account or tax-credit eligibility decision. See
+[the withholding reconciliation contract](WITHHOLDING_ACCOUNTING_RECONCILIATION.md).
+
 Corrections never edit a posted journal:
 
 - `invoice_voided`, `credit_note_voided`, `disbursement_voided`: a reversal journal (`journal_type = 'reversal'`) mirrors the original exactly, dated at the void (never before the original). If the original had no accounting effect, the void has none either.

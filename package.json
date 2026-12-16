@@ -23,6 +23,8 @@
     "test:reminders": "tsx scripts/verify-reminders-db.ts",
     "test:client-statement": "tsx scripts/verify-statement-db.ts",
     "test:withholding": "tsx scripts/verify-withholding-db.ts",
+    "test:withholding-accounting": "tsx scripts/verify-withholding-accounting-db.mts",
+    "test:invoice-schedules": "tsx scripts/verify-invoice-schedules-db.ts",
     "sales:worker": "tsx scripts/sales-worker.ts",
     "sales:migrate": "tsx scripts/migrate-sales.ts",
     "sales:diagnose": "tsx scripts/diagnose-sales-schema.ts",

@@ -22,6 +22,16 @@ export async function staffReminders(exec: Exec, ctx: { organizationId: string; 
     ? (await exec<{ id: string }>(sql`SELECT id::text FROM staff_memberships WHERE organization_id=${ctx.organizationId} AND clerk_user_id=${ctx.actor} LIMIT 1`)).rows[0]?.id ?? null
     : null;
   const items: Promise<FeedItem[]>[] = [];
+  if (ctx.permissions.includes("invoices_read") && ctx.permissions.includes("invoices_issue")) {
+    items.push(exec<{ due: number }>(sql`
+      SELECT count(*)::int AS due FROM invoice_schedules
+      WHERE organization_id=${ctx.organizationId} AND NOT paused AND next_on<=${day.today}::date
+    `).then(r => {
+      const due = r.rows[0]?.due ?? 0;
+      return due ? [{ id: `reminder:recurring-invoices:${day.today}`, at: day.at, title: "Recurring invoices ready for review",
+        description: `${plural(due, "schedule needs", "schedules need")} staff confirmation before an invoice is issued.`, href: "/admin/invoices/recurring" }] : [];
+    }));
+  }
   if (me && ctx.permissions.includes("projects_read")) {
     items.push(exec<{ due: number; overdue: number }>(sql`
       SELECT count(*)::int AS due, count(*) FILTER (WHERE (t.due_at AT TIME ZONE 'Africa/Kampala')::date < ${day.today}::date)::int AS overdue

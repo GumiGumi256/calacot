@@ -390,10 +390,10 @@ try {
       const n = await one<{ n: number }>(`SELECT count(*)::int n FROM ${t}`);
       assert.equal(n.n, 0, `${t} untouched`);
     }
-    // Phase 2B (0019) adds exactly these AFTER capture triggers (the transactional outbox). They only
+    // Phase 2B (0019) and customer withholding (0037) add these AFTER capture triggers. They only
     // append outbox rows, and only when integration is enabled: with no approved stage they are inert.
     const triggers = await q<{ tgname: string; relname: string }>("SELECT t.tgname,c.relname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE t.tgname LIKE 'accounting%' AND c.relname NOT LIKE 'accounting%' ORDER BY c.relname");
-    assert.deepEqual(triggers.map((t) => t.relname), ["credit_notes", "expense_disbursements", "expenses", "invoices", "payment_allocation_reversals", "payment_allocations", "payment_refunds", "payments"], "only the 0019 capture triggers");
+    assert.deepEqual(triggers.map((t) => t.relname), ["credit_notes", "expense_disbursements", "expenses", "invoice_withholdings", "invoices", "payment_allocation_reversals", "payment_allocations", "payment_refunds", "payments"], "only the approved source capture triggers");
     assert.ok(triggers.every((t) => t.tgname.startsWith("accounting_capture_")));
     assert.equal((await one<{ n: number }>("SELECT count(*)::int n FROM accounting_integration_events")).n, 0, "integration disabled: nothing captured");
   });

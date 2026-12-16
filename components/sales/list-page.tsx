@@ -66,11 +66,14 @@ export async function SalesListPage({
         title={pages[entity].title}
         description={pages[entity].description}
         secondaryActions={
-          exportHref && (
+          <>
+          {entity === "invoices" && <Button variant="outline" nativeButton={false} render={<Link href="/admin/invoices/recurring" />}>Recurring invoices</Button>}
+          {exportHref && (
             <Button variant="outline" nativeButton={false} render={<a href={exportHref} />} title="Downloads up to 1,000 matching records as CSV">
               <DownloadIcon /> Export CSV
             </Button>
-          )
+          )}
+          </>
         }
         primaryAction={create}
       />

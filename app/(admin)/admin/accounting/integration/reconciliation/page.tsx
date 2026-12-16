@@ -25,6 +25,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sea
         description="Operational records compared with the ledger by currency, as at a date. Differences are shown, never balanced away. A difference is explained only when events that are captured but not yet posted account for all of it."
       />
       <AccountingNav current="/admin/accounting/integration" />
+      <Button variant="outline" nativeButton={false} render={<Link href="/admin/accounting/integration/withholdings" />}>Review client withholding events and certificates</Button>
       <Card>
         <CardContent className="flex flex-col gap-4">
           <form className="flex flex-wrap items-end gap-3" action="">
@@ -42,7 +43,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sea
               {d.periods.slice(0, 6).map((p) => <Button key={p.end_date} size="sm" variant={d.asOf === p.end_date ? "default" : "ghost"} render={<Link href={`?asOf=${p.end_date}&mode=${d.mode}`} />}>{p.name}{p.status === "closed" ? " (closed)" : ""}</Button>)}
             </nav>
           )}
-          {Object.keys(d.controls).length === 0 && <p className="text-sm text-muted-foreground">No control accounts are set in the approved integration stage, so only the traced checks (disbursements, refunds) are shown.</p>}
+          {Object.keys(d.controls).length === 0 && <p className="text-sm text-muted-foreground">No control accounts are set in the approved integration stage, so only the traced checks (disbursements, refunds and client withholding) are shown.</p>}
         </CardContent>
       </Card>
       <Card variant={unexplained ? "attention" : "default"} tone="destructive">

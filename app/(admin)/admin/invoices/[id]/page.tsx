@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CreateInvoiceSchedule } from "@/components/sales/invoice-schedule-controls";
 import { documentDetail } from "@/lib/sales/reads";
 import { TransitionControls } from "@/components/sales/transition-controls";
 import { PaymentForm } from "@/components/sales/payment-form";
@@ -56,6 +57,7 @@ export default async function Page({
           </Link>
           {i.status === "issued" && d.permissions.includes("payments_read") && <a href={`/api/sales/invoices/${id}/statement`}>Download payment statement</a>}
           {i.status === "issued" && d.permissions.includes("invoices_issue") && <ShareDocument kind="invoice" id={id} />}
+          {i.status === "issued" && i.billing_purpose === "direct" && !i.quotation_version_id && d.permissions.includes("invoices_issue") && <CreateInvoiceSchedule sourceInvoiceId={id} today={today} />}
           {!!i.project_id && (
             <Link href={`/admin/projects/${i.project_id}`}>Project</Link>
           )}
@@ -102,7 +104,7 @@ export default async function Page({
             <PaymentForm invoiceId={id} payments={d.payments} currency={String(i.currency)} balance={String(i.balance)} canDownloadReceipts={d.permissions.includes("payments_read")} />
             <div className="mt-6">
               <InvoiceWithholding invoiceId={id} currency={String(i.currency)} total={String(i.total)} balance={String(i.balance)}
-                withholdings={d.withholdings as Withholding[]} canRecord={d.permissions.includes("payments_verify")} />
+                withholdings={d.withholdings as Withholding[]} canRecord={d.permissions.includes("payments_verify")} canReadAccounting={d.permissions.includes("accounting_read")} />
             </div>
           </CardContent>
         </Card>

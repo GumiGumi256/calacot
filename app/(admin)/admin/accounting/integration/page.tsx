@@ -31,11 +31,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sea
     <PageContainer>
       <PageHeader
         title="Accounting integration"
-        description="Business events (invoices, payments, credit notes, refunds, expenses and disbursements) captured for the ledger, what happened to each, and what needs attention. Posted entries are never edited; corrections are reversals."
+        description="Business events (invoices, payments, client withholding, credit notes, refunds, expenses and disbursements) captured for the ledger, what happened to each, and what needs attention. Posted entries are never edited; corrections are reversals."
         primaryAction={d.can.operate && stage !== "disabled" && <ProcessQueue requestKey={randomUUID()} disabled={stage === "isolated_test" && !d.testDatabase} />}
       />
       <AccountingNav current="/admin/accounting/integration" />
       <nav aria-label="Integration sections" className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" nativeButton={false} render={<Link href="/admin/accounting/integration/withholdings" />}>Client withholding</Button>
         <Button size="sm" variant="outline" render={<Link href="/admin/accounting/integration/mappings" />}>Event mappings</Button>
         <Button size="sm" variant="outline" render={<Link href="/admin/accounting/integration/reconciliation" />}>Reconciliation</Button>
       </nav>

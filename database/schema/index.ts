@@ -10,6 +10,7 @@ export * from "./quotations";
 export * from "./projects";
 export * from "./tasks";
 export * from "./invoices";
+export * from "./invoice-schedules";
 export * from "./payments";
 export * from "./expenses";
 export * from "./properties";

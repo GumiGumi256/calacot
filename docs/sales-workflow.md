@@ -135,7 +135,7 @@ Some clients (designated withholding agents) pay an invoice net of withholding t
 
 Recorded withholding settles that part of the invoice like a payment: the invoice balance, the client statement (a credit line "Tax withheld by client"), reports, payment reminders (a settled invoice is not chased) and the payment and credit-note limits all count it. It is not cash and does not appear in receipts, bank reconciliation or cash totals. An invoice with withholding recorded cannot be voided until the withholding is cancelled. The Payments page lists certificates still to collect. Every action is audited on the invoice (`invoice.withholding_*`). Tables and functions: `drizzle-current/0035_invoice_withholdings.sql`; check: `npm run test:withholding`.
 
-This is a sales record only. It is not captured as an accounting source event, so accounting receivables still include withheld amounts until the accountant records them (for example Dr 1280 Withholding tax receivable / Cr 1200 Trade receivables) and claims the certificates as income-tax credits. See `docs/CALACOT_FUTURE_TAX_READINESS.md` R-3.
+Migration 0037 adds source-linked withholding settlement and cancellation events to the existing accounting integration. Approved mappings and the current accounting stage govern processing; historical capture recovers old records. Recording withholding does not itself post a production journal or claim an income-tax credit. See [the withholding accounting workflow](WITHHOLDING_ACCOUNTING_RECONCILIATION.md) for reconciliation, mapping review and activation limits.
 
 Before payment reminders are switched on, record the tax withheld on invoices that clients have already paid net, or those invoices will be chased for the withheld amount.
 
@@ -160,3 +160,37 @@ Staff reminders need no setting. Each morning the notification bell (and push, f
 No approved isolated remote database or staff browser session was supplied. The independent PostgreSQL concurrency script is implemented but unexecuted. Live S3/provider delivery, representative deployed historical backfills, staff forms/navigation and paid-credit/refund scenarios need isolated integration validation. The legacy public purchase issuer still uses its existing random number namespace; a coordinated allocator/linking audit remains necessary before declaring the entire requested workflow complete. No production migration, deployment or live client message was performed.
 
 Production deployment, production migration, real-client sends and provider/DNS/template configuration are separate rollout actions. Real provider/S3 integration, a selected staff Clerk organization, browser staff-session validation and true concurrent PostgreSQL tests need isolated credentials/environment. Passing a build/PGlite suite alone is not production-readiness evidence. Preserve legacy purchase numbers/links; do not reissue them during CRM reconciliation. Customer acceptance links, automatic paid-invoice replacements/refunds and change orders remain outside automatic confirmation.
+## Recurring direct invoices
+
+Open an issued direct invoice and choose **Make recurring**. Set the first recurring date, frequency
+(monthly, quarterly or yearly) and payment period (0–365 days after actual issuance). The default first
+date is next month. Each source invoice can have one schedule. Quotation invoices are excluded so their
+agreed billing schedules cannot be billed again through this flow.
+
+**Invoices → Recurring invoices** shows each prepared occurrence with its source, lines, prices,
+discount, tax, total, scope, terms, recipient and last issued invoice. Preparation is derived from the
+immutable source and creates no numbered invoice, accounting event or client message. Staff with
+`invoices_read` and `invoices_issue` receive a daily reminder in the existing notification feed when a
+schedule is due. Existing push scheduling and delivery settings apply.
+
+Staff explicitly choose **Review and issue**, review the payment due date and delivery recipient, then
+confirm **Issue invoice**. Issuance uses the existing direct-invoice transaction: current client and
+company details, approved tax rate, project availability/currency, frozen PDF snapshot, accounting event,
+audit and email/consented WhatsApp outbox delivery. Existing capture/staging/live settings and staging
+recipient restrictions still apply. A changed email or payment due date requires a refreshed review.
+
+An occurrence is unique by organization, schedule and scheduled date. Concurrent confirmations and
+lost-response retries return the same invoice without another number or delivery. Failed issuance rolls
+back the occurrence and leaves it available for correction/retry. A void source, archived client/project,
+closed project, changed project currency or incompatible approved tax rate blocks issuance.
+
+Dates retain the first-date anchor: January 31 recurs on February's last day and then March 31; a yearly
+February 29 schedule returns to February 29 in leap years. Overdue occurrences are confirmed individually
+and payment terms start at actual issuance; there is no automatic catch-up billing. Pause/resume is
+audited. Resuming keeps the next unissued occurrence. To change lines, prices, contact or cadence, pause
+the old schedule and create a replacement from a new direct invoice. Occurrence evidence is append-only.
+
+Deployment: apply additive `drizzle-current/0036_invoice_schedules.sql` **before** deploying this code,
+including the notification-feed change. No environment flag enables automatic issuance; there is no
+automatic issuance path. Verify locally with `npm run test:invoice-schedules`, `npm run test:direct-invoices`
+and `npm run test:reminders`. Tests use fictional in-memory PostgreSQL data, not a live database.

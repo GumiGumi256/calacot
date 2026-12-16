@@ -14,7 +14,7 @@ const detailLabels: Record<string, string> = {
   payments: "Payment",
 };
 const actionLabels: Record<string, string> = {
-  new: "New", edit: "Edit", knowledge: "Knowledge",
+  new: "New", edit: "Edit", knowledge: "Knowledge", recurring: "Recurring invoices", withholdings: "Client withholding",
   accounts: "Chart of accounts", journals: "Journals", periods: "Periods", "trial-balance": "Trial balance", policy: "Policy and rates",
   integration: "Integration", mappings: "Event mappings", reconciliation: "Reconciliation",
   banking: "Banking & cash", setup: "Accounts and mappings", import: "Import statement", cash: "Cash", reports: "Reports",

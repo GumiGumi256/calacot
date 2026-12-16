@@ -24,6 +24,16 @@ import { liveStaffContext } from "@/lib/admin/clerk-auth";
 import { whatsAppConsentSchema, whatsAppConsentStatement, whatsAppDeliveryRetryStatement } from "./whatsapp-consent";
 const json = (value: unknown) => sql`${JSON.stringify(value)}::jsonb`;
 const messages: Record<string, string> = {
+  schedule_invalid: "Check the schedule dates, frequency and payment period.",
+  schedule_conflict: "This request has changed. Refresh before trying again.",
+  schedule_exists: "This invoice already has a recurring schedule. Open Recurring invoices to manage it.",
+  schedule_source_invalid: "Choose an issued direct invoice. A void invoice cannot be used for recurring billing.",
+  schedule_date_invalid: "The first occurrence must be today or within the next year.",
+  schedule_unavailable: "This recurring schedule is unavailable in your organization.",
+  schedule_paused: "This schedule is paused. Resume it before issuing an invoice.",
+  schedule_not_due: "This occurrence is not due or has changed. Refresh the schedule.",
+  schedule_contact_changed: "The delivery contact changed. Refresh and review the recipient before issuing.",
+  schedule_review_changed: "The payment due date changed. Refresh and review the invoice before issuing.",
   manager_unavailable: "The selected project manager is unavailable or could not be verified. Refresh staff and try again.",
   client_matches_changed: "Possible client matches changed. Check the matches again before creating a client.",
   client_review_required: "Review the possible matches and confirm that this is a distinct client.",
@@ -332,6 +342,31 @@ export async function invoiceCommand(input: unknown) {
       sql`SELECT sales_invoice_command(${ctx.organizationId},${ctx.actor},${p.id}::uuid,${p.command},${json(p)},${c}) AS result`,
     );
     return r.rows[0];
+  });
+}
+export async function createInvoiceSchedule(input: unknown) {
+  return mutation("invoices_issue", async (ctx, c) => {
+    const p = z.object({ id: z.uuid(), sourceInvoiceId: z.uuid(), firstOn: z.iso.date(), everyMonths: z.union([z.literal(1), z.literal(3), z.literal(12)]), dueDays: z.number().int().min(0).max(365) }).parse(input);
+    const r = await db.execute<{ id: string }>(sql`SELECT sales_invoice_schedule_create(${ctx.organizationId},${ctx.actor},${json(p)},${c}) AS id`);
+    return r.rows[0].id;
+  });
+}
+export async function pauseInvoiceSchedule(input: unknown) {
+  return mutation("invoices_issue", async (ctx, c) => {
+    const p = z.object({ id: z.uuid(), paused: z.boolean() }).parse(input);
+    await db.execute(sql`SELECT sales_invoice_schedule_pause(${ctx.organizationId},${ctx.actor},${p.id}::uuid,${p.paused},${c})`);
+    return p.id;
+  });
+}
+export async function issueScheduledInvoice(input: unknown) {
+  return mutation("invoices_issue", async (ctx, c) => {
+    const p = z.object({ id: z.uuid(), scheduledOn: z.iso.date(), email: z.email(), dueOn: z.iso.date() }).parse(input);
+    const cfg = salesConfig();
+    if (cfg.mode !== "capture" && (!process.env.RESEND_API_KEY || !z.email().safeParse(cfg.from).success)) throw new Error("Sender configuration missing");
+    if (cfg.mode === "staging" && !cfg.allowlist.includes(p.email.toLowerCase())) throw new Error("staging_recipient_not_allowed");
+    const config = await documentConfig(ctx.organizationId, cfg);
+    const r = await db.execute<{ result: { id: string; already: boolean } }>(sql`SELECT sales_invoice_schedule_issue(${ctx.organizationId},${ctx.actor},${p.id}::uuid,${p.scheduledOn}::date,${p.email},${p.dueOn}::date,${json(config)},${c}) AS result`);
+    return r.rows[0].result;
   });
 }
 export async function archiveClient(id: string) {

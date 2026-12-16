@@ -15,6 +15,8 @@ try {
   const s19 = await readFile("drizzle-current/0019_accounting_integration.sql", "utf8");
   await db.exec(statement(s18, "accounting_is_uuid"));
   for (const f of ["accounting_event_catalog", "accounting_mapping_validate", "accounting_integration_blocking_codes"]) await db.exec(statement(s19, f));
+  const s37 = await readFile("drizzle-current/0037_withholding_accounting.sql", "utf8");
+  await db.exec(statement(s37, "accounting_event_catalog"));
 
   await check("catalogue: every event, amount, condition, reversal and tax flag matches the database", async () => {
     const rows = (await db.query<{ event_type: string; stage: string; requires_mapping: boolean; amount_keys: string[]; condition_keys: string[]; reverses: string | null; taxable: boolean }>("SELECT * FROM accounting_event_catalog()")).rows;
@@ -45,6 +47,9 @@ try {
       ["invoice_issued", {}, "journal", { lines: [L("debit", { code: "1200" }, "total"), L("credit", { code: "4100" }, "total")], extra: true }],
       ["invoice_issued", {}, "no_entry", { lines: [] }],
       ["invoice_voided", {}, "journal", { lines: [L("debit", { code: "4100" }, "total"), L("credit", { code: "1200" }, "total")] }],
+      ["withholding_recorded", { currency: "UGX" }, "journal", { lines: [L("debit", { code: "1280" }, "amount"), L("credit", { code: "1200" }, "amount")] }],
+      ["withholding_recorded", { certificatePresent: "yes" }, "journal", { lines: [L("debit", { code: "1280" }, "amount"), L("credit", { code: "1200" }, "amount")] }],
+      ["withholding_voided", {}, "journal", { lines: [L("debit", { code: "1200" }, "amount"), L("credit", { code: "1280" }, "amount")] }],
       ["payment_confirmed", { method: "bitcoin" }, "journal", { lines: [L("debit", { code: "1140" }, "amount"), L("credit", { code: "2140" }, "amount")] }],
       ["disbursement_recorded", { financeAccountId: "nope" }, "journal", { lines: [L("debit", { code: "6990" }, "amount"), L("credit", { code: "1110" }, "amount")] }],
     ];
@@ -70,6 +75,7 @@ try {
     assert.equal(sourceHref("payment_allocated", "a1", { invoiceId: "i2" }), "/admin/invoices/i2");
     assert.equal(sourceHref("disbursement_voided", "d1", { expenseId: "e1" }), "/admin/expenses/e1");
     assert.equal(sourceHref("expense_approved", "e2", {}), "/admin/expenses/e2");
+    assert.equal(sourceHref("withholding_recorded", "w1", { invoiceId: "i3" }), "/admin/invoices/i3");
   });
 
   console.log(`Accounting integration engine checks passed (${passed.length}).`);
