@@ -1,9 +1,10 @@
 import { sql, type SQL } from "drizzle-orm";
 import { literalSearch, type Entity, type QueryState } from "./contracts";
-/** Correlated ledger sums deliberately avoid multiplying allocations/credits. */
+/** Correlated ledger sums deliberately avoid multiplying allocations/credits. Tax withheld by the client settles the invoice too (0035). */
 export const balanceExpression = sql`CASE WHEN i.status='issued' THEN greatest(i.total
   - coalesce((SELECT sum(a.amount) FROM payment_allocations a JOIN payments p ON p.id=a.payment_id AND p.organization_id=a.organization_id WHERE a.invoice_id=i.id AND a.organization_id=i.organization_id AND p.status='confirmed'),0)
   - coalesce((SELECT sum(c.total) FROM credit_notes c WHERE c.invoice_id=i.id AND c.organization_id=i.organization_id AND c.status='issued'),0)
+  - coalesce((SELECT sum(w.amount) FROM invoice_withholdings w WHERE w.invoice_id=i.id AND w.organization_id=i.organization_id AND w.voided_at IS NULL),0)
   + coalesce((SELECT sum(r.amount) FROM payment_allocation_reversals r JOIN payment_allocations a ON a.id=r.allocation_id AND a.organization_id=r.organization_id JOIN payment_refunds f ON f.id=r.refund_id AND f.organization_id=r.organization_id WHERE a.invoice_id=i.id AND a.organization_id=i.organization_id AND f.status='completed'),0),0) ELSE 0 END`;
 const delivery = (type: string, id: SQL) =>
   sql`coalesce((SELECT d.status FROM delivery_intents d WHERE d.organization_id=c.organization_id AND d.entity_type=${type} AND d.entity_id=${id} AND d.channel='email' ORDER BY d.created_at DESC LIMIT 1),'—')`;

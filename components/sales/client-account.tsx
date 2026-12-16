@@ -9,8 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 const RECENT = 10;
-const kindLabel = { invoice: "Invoice", payment: "Payment", credit_note: "Credit note", refund: "Refund" } as const;
-const kindHref = { invoice: "invoices", payment: null, credit_note: null, refund: null } as const;
+const kindLabel = { invoice: "Invoice", payment: "Payment", credit_note: "Credit note", refund: "Refund", withholding: "Tax withheld", withholding_void: "Withholding cancelled" } as const;
+const kindHref = { invoice: "invoices", payment: null, credit_note: null, refund: null, withholding: null, withholding_void: null } as const;
 
 /** Balance, ageing, unpaid invoices and recent activity per currency, plus the statement download. */
 export function ClientAccount({ clientId, account }: { clientId: string; account: ClientStatement }) {

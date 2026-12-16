@@ -69,6 +69,12 @@ const messages: Record<string, string> = {
   invoice_due_missing: "This invoice has no due date, so a reminder can't say when payment is due.",
   reminder_reason_required: "Give a reason for pausing reminders (3 to 500 characters).",
   reminder_recent: "A reminder for this invoice was already sent in the last hour.",
+  withholding_exceeds_balance: "The tax withheld cannot be more than the amount still due on this invoice.",
+  withholding_certificate_invalid: "Enter the certificate number and a certificate date that is not in the future.",
+  withholding_certificate_recorded: "A different certificate is already recorded. Cancel this entry and record it again if it is wrong.",
+  withholding_reason_required: "Give a reason for cancelling this entry.",
+  withholding_voided: "This entry has already been cancelled.",
+  withholding_immutable: "Recorded withholding tax cannot be changed. Cancel it and record it again.",
   delivery_requires_reconciliation: "This message can't be retried because it is no longer marked as failed. It may already have been sent. Refresh to see its latest status.",
   delivery_in_progress: "This message is already being sent. Refresh in a moment to see its status.",
   invoiceable_project_required: "Select an open project (planned, active or on hold) that belongs to this client.",
@@ -467,6 +473,22 @@ export async function invoiceReminderCommand(input: unknown) {
     if (p.command === "send" && cfg.mode !== "capture" && (!process.env.RESEND_API_KEY || !z.email().safeParse(cfg.from).success))
       throw new Error("Email sending is not configured.");
     await db.execute(sql`SELECT sales_invoice_reminder_command(${ctx.organizationId},${ctx.actor},${p.invoiceId}::uuid,${p.command},${p.reason ?? null},${json({ from: cfg.from, replyTo: cfg.replyTo })},${c}) AS result`);
+    return p.command;
+  });
+}
+/** Tax withheld by the client: record it (amount entered by staff; nothing is calculated), add the certificate, or cancel it. */
+export async function invoiceWithholdingCommand(input: unknown) {
+  return mutation("payments_verify", async (ctx, c) => {
+    const p = z.discriminatedUnion("command", [
+      z.object({
+        command: z.literal("record"), id: z.uuid(), invoiceId: z.uuid(), amount: z.string().regex(/^\d{1,15}(\.\d{1,2})?$/),
+        certificateReference: z.string().trim().max(100).optional(), certificateDate: z.iso.date().optional(), note: z.string().trim().max(500).optional(),
+      }),
+      z.object({ command: z.literal("certificate"), id: z.uuid(), certificateReference: z.string().trim().min(1).max(100), certificateDate: z.iso.date() }),
+      z.object({ command: z.literal("void"), id: z.uuid(), reason: z.string().trim().min(3).max(500) }),
+    ]).parse(input);
+    if (p.command === "record") scaled(p.amount);
+    await db.execute(sql`SELECT sales_invoice_withholding(${ctx.organizationId},${ctx.actor},${json(p)},${c})`);
     return p.command;
   });
 }

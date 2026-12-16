@@ -147,8 +147,18 @@ async function cachedDocumentDetail(org: string, entity: "quotations" | "invoice
           sql`SELECT h.reason,h.created_at::text AS created_at,coalesce(nullif(trim(s.display_name),''),'A staff member') AS actor FROM invoice_reminder_holds h LEFT JOIN staff_memberships s ON s.organization_id=h.organization_id AND s.clerk_user_id=h.actor_clerk_user_id WHERE h.organization_id=${org} AND h.invoice_id=${id}::uuid`,
         )).rows[0] ?? null
       : null;
+  // Tax withheld by the client (drizzle-current/0035_invoice_withholdings.sql), including cancelled entries.
+  const withholdings =
+    entity === "invoices"
+      ? (await db.execute<{ id: string; amount: string; certificate_reference: string | null; certificate_date: string | null; note: string | null; created_at: string; recorded_by: string; voided_at: string | null; void_reason: string | null }>(
+          sql`SELECT w.id,w.amount::text,w.certificate_reference,w.certificate_date::text,w.note,w.created_at::text,coalesce(nullif(trim(s.display_name),''),'A staff member') AS recorded_by,w.voided_at::text,w.void_reason
+            FROM invoice_withholdings w LEFT JOIN staff_memberships s ON s.organization_id=w.organization_id AND s.id=w.recorded_by_id
+            WHERE w.organization_id=${org} AND w.invoice_id=${id}::uuid ORDER BY w.created_at`,
+        )).rows
+      : [];
   return {
     reminderHold,
+    withholdings,
     record: record.rows[0],
     context: context.rows[0],
     current,

@@ -108,6 +108,8 @@ const sources: Record<keyof typeof statusRegistry, readonly string[]> = {
   migrationBatch: checkValues("migration_batches"),
   fsPolicy: [...new Set([...checkValues("fs_classification_versions"), ...checkValues("overhead_allocation_versions"), ...checkValues("period_close_policy_versions")])],
   lead: leadStatuses,
+  // Derived on the invoice page from invoice_withholdings (0035): certificate missing, recorded, or voided.
+  withholding: ["pending", "certified", "voided"],
   payment: paymentStatuses,
   expense: expenseStatuses,
   client: salesStatuses("clients"),

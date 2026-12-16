@@ -2,6 +2,7 @@ import Link from "next/link";
 import { documentDetail } from "@/lib/sales/reads";
 import { TransitionControls } from "@/components/sales/transition-controls";
 import { PaymentForm } from "@/components/sales/payment-form";
+import { InvoiceWithholding, type Withholding } from "@/components/sales/invoice-withholding";
 import { ShareDocument } from "@/components/sales/share-document";
 import { Activity, Deliveries } from "@/components/sales/activity";
 import {
@@ -99,6 +100,10 @@ export default async function Page({
           </CardHeader>
           <CardContent>
             <PaymentForm invoiceId={id} payments={d.payments} currency={String(i.currency)} balance={String(i.balance)} canDownloadReceipts={d.permissions.includes("payments_read")} />
+            <div className="mt-6">
+              <InvoiceWithholding invoiceId={id} currency={String(i.currency)} total={String(i.total)} balance={String(i.balance)}
+                withholdings={d.withholdings as Withholding[]} canRecord={d.permissions.includes("payments_verify")} />
+            </div>
           </CardContent>
         </Card>
       )}

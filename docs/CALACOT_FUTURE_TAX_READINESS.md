@@ -28,6 +28,7 @@ No invoice, credit note, payment or expense is changed by any Phase 2D structure
 
 1. **Supplier payments (withheld by Calacot):** on disbursement, the applicable rule (professional services, contractors) would split the payment: Dr payable/expense gross, Cr bank net, Cr 2190 WHT payable. A certificate is issued and remittance recorded as a `tax_payments` row linked through `remitted_payment_id`. Supplier balances reconcile because the gross is settled.
 2. **Customer withholding (withheld from Calacot):** today such certificates are claimed only as **income-tax credits** with evidence (Income tax policy IT-3.5). Recording them in the ledger (Dr 1280 WHT receivable, Cr receivable) needs a reviewed change to payment allocation so that customer invoice balances remain correct. Existing invoice balances are not changed.
+   **Update (0035):** invoices can now record tax withheld by a client (`invoice_withholdings`), so the sales balance, statements and reminders treat the invoice as settled. This is a sales-side record with an optional certificate; it does not use `withholding_tax_records` or lift its readiness gate, and it is not an accounting source event. The ledger entry and the income-tax credit claim remain the accountant's decisions; until they are made, accounting receivables still include withheld amounts.
 3. **Never automatic:** no tax is withheld until the obligation, rate and legal basis are verified and approved.
 
 ## R-4 Decisions needed

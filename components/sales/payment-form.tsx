@@ -66,7 +66,7 @@ export function PaymentForm({ invoiceId, payments, currency, balance, canDownloa
         <div>
           <p className="text-sm text-muted-foreground">Current amount due</p>
           <p className="mt-1 text-2xl font-semibold tabular-nums">{formatMoney(currency, balance)}</p>
-          <p className="mt-2 text-sm text-muted-foreground">Only verified payments applied to this invoice reduce this balance.</p>
+          <p className="mt-2 text-sm text-muted-foreground">Verified payments applied to this invoice, credit notes and tax withheld by the client reduce this balance.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {eligible.length > 0 && due > 0 && (

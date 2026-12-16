@@ -56,6 +56,11 @@ export const statusRegistry = {
     partial: s("Part paid", "warning"),
     overdue: s("Overdue", "destructive"),
   },
+  withholding: {
+    pending: s("Certificate pending", "warning"),
+    certified: s("Certificate received", "success"),
+    voided: s("Cancelled", "neutral"),
+  },
   payment: {
     submitted: s("Awaiting verification", "warning"),
     confirmed: s("Confirmed", "success"),

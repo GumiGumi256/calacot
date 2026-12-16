@@ -129,6 +129,16 @@ Each client page has an Account card (for staff who can read invoices and paymen
 
 The statement is kept per currency and never adds currencies together. Issued invoices and completed refunds are charges; confirmed payments (in full, whether or not applied to an invoice) and issued credit notes are credits. Drafts, void documents, payments awaiting verification or rejected, and pending refunds are left out. It shows the opening balance before the period, a running balance and the closing balance; a negative balance means the client is in credit ("CR"). Ageing and the unpaid-invoice list describe today, so they appear only when the period ends today. The closing balance equals the unpaid invoice balances less money not yet applied; `npm run test:client-statement` checks this.
 
+## Tax withheld by clients
+
+Some clients (designated withholding agents) pay an invoice net of withholding tax, usually 6%, and give Calacot a withholding certificate. On the invoice page, under Invoice payments, staff who can verify payments use **Record tax withheld** to record the amount deducted (the dialog suggests 6% of the invoice total; the amount entered is what counts, nothing is calculated). The certificate number and date can be entered then or added later with **Add certificate**, once. A mistaken entry is cancelled with a reason, never edited; the amount is then due again.
+
+Recorded withholding settles that part of the invoice like a payment: the invoice balance, the client statement (a credit line "Tax withheld by client"), reports, payment reminders (a settled invoice is not chased) and the payment and credit-note limits all count it. It is not cash and does not appear in receipts, bank reconciliation or cash totals. An invoice with withholding recorded cannot be voided until the withholding is cancelled. The Payments page lists certificates still to collect. Every action is audited on the invoice (`invoice.withholding_*`). Tables and functions: `drizzle-current/0035_invoice_withholdings.sql`; check: `npm run test:withholding`.
+
+This is a sales record only. It is not captured as an accounting source event, so accounting receivables still include withheld amounts until the accountant records them (for example Dr 1280 Withholding tax receivable / Cr 1200 Trade receivables) and claims the certificates as income-tax credits. See `docs/CALACOT_FUTURE_TAX_READINESS.md` R-3.
+
+Before payment reminders are switched on, record the tax withheld on invoices that clients have already paid net, or those invoices will be chased for the withheld amount.
+
 ## Payment reminders
 
 Reminders are off until `PAYMENT_REMINDERS_ENABLED=true`. When on, the sales worker runs `sales_queue_payment_reminders` once a day for each organization, from 08:00 Kampala time (the scheduler wakes for it at 05:00 UTC). It emails the invoice's email contact on the days in `PAYMENT_REMINDER_DAYS`, counted from the due date (default `-3,0,7,14`: three days before, on the day, then one and two weeks late), and every `PAYMENT_REMINDER_REPEAT_DAYS` days after the last of them (default 30; 0 stops repeats). A stage missed because the worker did not run is still sent up to two days late; older stages are dropped rather than sent in a burst.

@@ -8,7 +8,7 @@ export type StatementPeriod = { from: string; to: string };
 export type StatementRow = {
   id: string;
   date: string;
-  kind: "invoice" | "payment" | "credit_note" | "refund";
+  kind: "invoice" | "payment" | "credit_note" | "refund" | "withholding" | "withholding_void";
   reference: string;
   description: string;
   debit: string;
@@ -64,7 +64,8 @@ const kampalaDate = (column: SQL) => sql`(${column} AT TIME ZONE 'Africa/Kampala
 /**
  * One client's account, per currency (amounts in different currencies are never added together).
  * Invoices and completed refunds raise what the client owes; confirmed payments (in full, whether or
- * not applied to an invoice) and issued credit notes reduce it. Drafts, void documents, payments still
+ * not applied to an invoice), issued credit notes and tax withheld by the client reduce it (a voided
+ * withholding is added back on the day it was voided). Drafts, void documents, payments still
  * awaiting verification or rejected, and pending refunds are left out. Allocation reversals move money
  * between invoices and unapplied funds inside the account, so they do not change its balance.
  * Dates are Kampala calendar dates.
@@ -98,7 +99,17 @@ export async function readClientStatement(exec: StatementExec, org: string, clie
     SELECT 'refund',4,f.id,${kampalaDate(sql`f.completed_at`)},f.completed_at,f.currency,coalesce(nullif(f.reference,''),'Refund'),
       concat_ws(' · ','Refund',p.receipt_number),f.amount,0
     FROM payment_refunds f JOIN payments p ON p.id=f.payment_id AND p.organization_id=f.organization_id
-    WHERE f.organization_id=${org} AND f.client_id=${clientId}::uuid AND f.status='completed' AND f.completed_at IS NOT NULL`;
+    WHERE f.organization_id=${org} AND f.client_id=${clientId}::uuid AND f.status='completed' AND f.completed_at IS NOT NULL
+    UNION ALL
+    SELECT 'withholding',5,w.id,${kampalaDate(sql`w.created_at`)},w.created_at,w.currency,coalesce(w.certificate_reference,'Certificate pending'),
+      concat_ws(' · ','Tax withheld by client','for '||i.number),0,w.amount
+    FROM invoice_withholdings w JOIN invoices i ON i.id=w.invoice_id AND i.organization_id=w.organization_id
+    WHERE w.organization_id=${org} AND w.client_id=${clientId}::uuid
+    UNION ALL
+    SELECT 'withholding_void',6,w.id,${kampalaDate(sql`w.voided_at`)},w.voided_at,w.currency,coalesce(w.certificate_reference,'Withholding'),
+      concat_ws(' · ','Withholding cancelled','for '||i.number),w.amount,0
+    FROM invoice_withholdings w JOIN invoices i ON i.id=w.invoice_id AND i.organization_id=w.organization_id
+    WHERE w.organization_id=${org} AND w.client_id=${clientId}::uuid AND w.voided_at IS NOT NULL`;
   const ledgerQuery = exec<{ currency: string; opening: string; invoiced: string; received: string; closing: string }>(sql`
       WITH e AS (${entries})
       SELECT currency,
