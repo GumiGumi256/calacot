@@ -23,6 +23,8 @@ import { PageHeader } from "@/components/layout/page-header";
 import { PageContainer } from "@/components/layout/page-container";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatMoney } from "@/lib/format";
+import { PaymentReminders } from "@/components/sales/payment-reminders";
+import { nextReminderDate, reminderSettings } from "@/lib/sales/reminders";
 export default async function Page({
   params,
 }: {
@@ -31,6 +33,11 @@ export default async function Page({
   const { id } = await params;
   const d = await documentDetail("invoices", id),
     i = d.record;
+  const reminders = reminderSettings();
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Kampala" }).format(new Date());
+  const owing = i.status === "issued" && Number(i.balance) > 0;
+  const dueOn = i.due_on ? String(i.due_on).slice(0, 10) : null;
+  const sentReminders = d.deliveries.filter((x) => (x.payload as { template?: string } | null)?.template === "payment-reminder-v1" && !["skipped", "failed", "blocked", "queued", "processing"].includes(String(x.status)));
   return (
     <PageContainer>
       <PageHeader
@@ -92,6 +99,29 @@ export default async function Page({
           </CardHeader>
           <CardContent>
             <PaymentForm invoiceId={id} payments={d.payments} currency={String(i.currency)} balance={String(i.balance)} canDownloadReceipts={d.permissions.includes("payments_read")} />
+          </CardContent>
+        </Card>
+      )}
+      {i.status === "issued" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Payment reminders</CardTitle>
+            <CardDescription>Emails to the client about the amount still due. Paid, paused or unverified-payment invoices are skipped.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <PaymentReminders
+              invoiceId={id}
+              enabled={reminders.enabled}
+              offsets={reminders.offsets}
+              repeatDays={reminders.repeatDays}
+              nextDate={reminders.enabled && owing && dueOn && !d.reminderHold ? nextReminderDate(dueOn, today, reminders) : null}
+              dueOn={dueOn}
+              hold={d.reminderHold}
+              sent={sentReminders.length}
+              lastSentAt={sentReminders.length ? String(sentReminders.map((x) => String(x.created_at)).sort().at(-1)) : null}
+              canManage={d.permissions.includes("invoices_issue")}
+              owing={owing}
+            />
           </CardContent>
         </Card>
       )}

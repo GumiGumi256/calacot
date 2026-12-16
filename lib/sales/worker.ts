@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { sql } from "drizzle-orm";
 import type { CreateEmailOptions } from "resend";
 import { db } from "@/database/db";
-import { publishDue } from "@/lib/background/due";
+import { nextKampalaMorning, publishDue } from "@/lib/background/due";
 import { getEmailClient } from "@/lib/email/client";
 import { sendWhatsAppTemplate } from "@/lib/whatsapp/client";
 import { getWhatsAppConfig } from "@/lib/whatsapp/config";
@@ -14,6 +14,7 @@ import { salesConfig } from "./config";
 import { backoff, recoveryDecision, whatsappEligible } from "./worker-policy";
 import type { DocumentSnapshot } from "./document-model";
 import { renderNotificationTemplate } from "@/lib/email/template";
+import { reminderContent, reminderSettings } from "./reminders";
 import { receiptDeliveryArtifact, shareOrigin } from "./shared-documents";
 import { z } from "zod";
 import type { TemplateComponent } from "@/lib/whatsapp/types";
@@ -169,7 +170,31 @@ async function attempt(job: SalesJob, d: Intent) {
     );
     if (suppressed.rows.length)
       return finish(job, d, "suppressed", "recipient_suppressed");
-    if (d.payload.template === "payment-confirmation-v1") {
+    if (d.payload.template === "payment-reminder-v1") {
+      // Re-checked at send time: a payment, pause or settlement after queueing cancels the reminder.
+      const r = (await db.execute<{ number: string; currency: string; total: string; balance: string; due_on: string | null; days_late: number; blocker: string | null; client: string; document_snapshot: DocumentSnapshot | null }>(
+        sql`SELECT i.number,i.currency,i.total::text AS total,sales_invoice_balance(i.organization_id,i.id)::text AS balance,i.due_on::text AS due_on,
+          ((now() AT TIME ZONE 'Africa/Kampala')::date-i.due_on) AS days_late,sales_reminder_blocker(i.organization_id,i.id) AS blocker,
+          coalesce(i.customer_snapshot->>'name','') AS client,i.document_snapshot
+          FROM invoices i WHERE i.organization_id=${d.organization_id} AND i.id=${d.entity_id}::uuid`,
+      )).rows[0];
+      if (!r) throw new DeliveryFailure("document_unavailable", true);
+      if (r.blocker) return finish(job, d, "skipped", r.blocker);
+      if (!r.document_snapshot || !r.due_on) throw new DeliveryFailure("document_unavailable", true);
+      const artifact = await finalArtifact(d.organization_id, "invoice", d.entity_id, r.document_snapshot);
+      const url = await artifactShare(d.organization_id, artifact.id, d.id, String(d.created_at), d.recipient);
+      const content = reminderContent({
+        number: r.number, client: r.client || r.document_snapshot.customer.name, project: r.document_snapshot.project ?? "",
+        currency: r.currency, total: r.total, balance: r.balance, dueOn: r.due_on, daysLate: Number(r.days_late),
+        instructions: r.document_snapshot.instructions ?? "", url,
+      });
+      sendPayload = {
+        from: String(d.payload.from), replyTo: String(d.payload.replyTo) || undefined, to: d.recipient,
+        subject: content.subject, text: content.text,
+        html: renderNotificationTemplate({ audience: "customer", heading: content.heading, reference: r.number, message: content.message, details: content.details, action: { label: "View invoice", url } }),
+        attachments: artifact.bytes.length < 10 * 1024 * 1024 ? [{ filename: `${r.number}.pdf`, content: artifact.bytes.toString("base64") }] : undefined,
+      };
+    } else if (d.payload.template === "payment-confirmation-v1") {
       const p = d.payload;
       const details: Array<[string, string]> = [
         ["Invoice", String(p.invoice)],
@@ -314,6 +339,17 @@ export async function runSalesWorker(limit = 5) {
     start = Date.now();
   let processed = 0;
   await db.execute(sql`SELECT sales_webhook_apply()`);
+  // Payment reminders: one pass per Kampala day from 08:00, only when switched on (lib/sales/reminders.ts).
+  const reminders = reminderSettings();
+  if (reminders.enabled) {
+    const cfg = salesConfig();
+    try {
+      await db.execute(sql`SELECT sales_queue_payment_reminders(${org},${JSON.stringify({ offsets: reminders.offsets, repeatDays: reminders.repeatDays, from: cfg.from, replyTo: cfg.replyTo })}::jsonb)`);
+    } catch (error) {
+      // Reminders must never stop deliveries; the next run tries again.
+      console.error("payment_reminders_failed", error instanceof Error ? error.message.slice(0, 120) : "unknown");
+    }
+  }
   await db.execute(
     sql`WITH exhausted AS (UPDATE automation_outbox SET status='dead',last_error_code='attempts_exhausted',locked_by=NULL,locked_at=NULL,lease_expires_at=NULL WHERE organization_id=${org} AND event_type='sales.delivery' AND attempts>=8 AND (status IN('pending','failed') OR (status='processing' AND lease_expires_at<now())) RETURNING payload) UPDATE delivery_intents SET status='failed',error_code='attempts_exhausted',updated_at=now() WHERE organization_id=${org} AND status IN('queued','processing','failed') AND id IN(SELECT (payload->>'intentId')::uuid FROM exhausted)`,
   );
@@ -383,6 +419,9 @@ export async function runSalesWorker(limit = 5) {
       sql`SELECT (extract(epoch FROM min(CASE WHEN status='processing' THEN lease_expires_at ELSE available_at END))*1000)::float8 AS due_ms FROM automation_outbox WHERE organization_id=${org} AND event_type='sales.delivery' AND attempts<8 AND status IN('pending','failed','processing')`,
     )
   ).rows[0]?.due_ms;
-  await publishDue("sales", next == null ? null : new Date(Number(next)));
+  // With reminders on, also wake for the next morning's reminder pass.
+  const queued = next == null ? null : new Date(Number(next));
+  const morning = reminders.enabled ? nextKampalaMorning() : null;
+  await publishDue("sales", queued && morning ? (queued < morning ? queued : morning) : queued ?? morning);
   return { processed, metrics };
 }

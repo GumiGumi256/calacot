@@ -70,3 +70,9 @@ export async function publishDue(
     });
   }
 }
+/** The next 08:00 in Kampala (UTC+3, no daylight saving), i.e. 05:00 UTC. */
+export function nextKampalaMorning(now = new Date()) {
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 5));
+  if (next.getTime() <= now.getTime()) next.setUTCDate(next.getUTCDate() + 1);
+  return next;
+}

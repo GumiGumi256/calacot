@@ -2,7 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { sendNotification, setVapidDetails } from "web-push";
 import { db } from "@/database/db";
-import { publishDue } from "@/lib/background/due";
+import { nextKampalaMorning, publishDue } from "@/lib/background/due";
 import { effectiveGrants, liveMembership } from "@/lib/sales/permissions";
 import { notificationFeed } from "./notification-feed";
 
@@ -54,7 +54,10 @@ export async function runPushWorker() {
   }
   // New activity starts this worker straight away (lib/background/kick.ts); the scheduler only needs
   // to come back for sends that failed and were released for a retry, or subscriptions not reached.
+  // Daily reminders (tasks, follow-ups, overdue invoices) become due with the passage of time, not with
+  // an event, so an idle worker still wakes at the next 08:00 Kampala to deliver them.
   const unfinished = retry || checked < subscriptions.rows.length;
-  await publishDue("push", unfinished ? new Date(Date.now() + 60_000) : null);
+  await publishDue("push", unfinished ? new Date(Date.now() + 60_000) : nextKampalaMorning());
   return { checked, sent };
 }
+

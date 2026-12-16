@@ -139,7 +139,15 @@ async function cachedDocumentDetail(org: string, entity: "quotations" | "invoice
             FROM payments p WHERE p.organization_id=${org} AND p.client_id=${record.rows[0].client_id}::uuid AND p.currency=${record.rows[0].currency} ORDER BY p.created_at DESC LIMIT 50`,
         )
       : { rows: [] };
+  // Pause on automatic payment reminders (drizzle-current/0034_payment_reminders.sql).
+  const reminderHold =
+    entity === "invoices"
+      ? (await db.execute<{ reason: string; created_at: string; actor: string }>(
+          sql`SELECT h.reason,h.created_at::text AS created_at,coalesce(nullif(trim(s.display_name),''),'A staff member') AS actor FROM invoice_reminder_holds h LEFT JOIN staff_memberships s ON s.organization_id=h.organization_id AND s.clerk_user_id=h.actor_clerk_user_id WHERE h.organization_id=${org} AND h.invoice_id=${id}::uuid`,
+        )).rows[0] ?? null
+      : null;
   return {
+    reminderHold,
     record: record.rows[0],
     context: context.rows[0],
     current,

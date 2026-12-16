@@ -2,6 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { db } from "@/database/db";
 import type { Permission } from "@/lib/sales/permissions";
+import { staffReminders } from "./staff-reminders";
 
 export async function notificationFeed(ctx: { organizationId: string; actor?: string; role: string; permissions: readonly Permission[] }) {
   const queries = [];
@@ -46,6 +47,8 @@ export async function notificationFeed(ctx: { organizationId: string; actor?: st
       ORDER BY created_at DESC LIMIT 20
     `).then(r => r.rows.map(row => ({ id: `lead:${row.id}`, at: row.at, title: "New lead", description: "A lead has been added.", href: "/admin/leads" }))));
   }
+  queries.push(staffReminders((query) => db.execute(query), ctx));
   const items = (await Promise.all(queries)).flat().sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 30);
   return items;
 }
+

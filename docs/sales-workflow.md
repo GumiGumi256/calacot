@@ -123,6 +123,18 @@ Resend submissions reuse the exact saved HTML/text/attachment/recipient payload 
 
 The worker emits structured `sales_delivery_result` and `sales_outbox_metrics`; mutations emit redacted error/correlation codes, PDFs emit failure IDs, webhooks emit ingestion failure codes. Configure deployment log alerts for dead/uncertain jobs, oldest pending age over 10 minutes, PDF/config failures and bounce/complaint spikes. No staff notifications or DNS changes occur during development. `/admin/deliveries` is the staff queue and per-document panels expose attempts/recovery actions. Keep raw provider errors and tokens out of UI/logs.
 
+## Payment reminders
+
+Reminders are off until `PAYMENT_REMINDERS_ENABLED=true`. When on, the sales worker runs `sales_queue_payment_reminders` once a day for each organization, from 08:00 Kampala time (the scheduler wakes for it at 05:00 UTC). It emails the invoice's email contact on the days in `PAYMENT_REMINDER_DAYS`, counted from the due date (default `-3,0,7,14`: three days before, on the day, then one and two weeks late), and every `PAYMENT_REMINDER_REPEAT_DAYS` days after the last of them (default 30; 0 stops repeats). A stage missed because the worker did not run is still sent up to two days late; older stages are dropped rather than sent in a burst.
+
+Each stage is sent at most once per invoice, through the normal outbox, so it shows in the invoice's Deliveries panel and in `/admin/deliveries`. The email names the amount still due and attaches the invoice PDF when it is under 10 MiB. No reminder is queued for an invoice without a due date or email contact. One that is queued is skipped, at queue time or at send time, when the invoice is paid, reminders for it are paused, or the client has a recorded payment in the same currency waiting to be verified.
+
+On the invoice page, staff who can issue invoices can pause reminders (a reason is required), resume them, or send one now. Sending now is refused if a reminder went out in the last hour. Every action is written to the audit log as `invoice.reminder_*`. Reminders are email only: a WhatsApp reminder needs its own Meta-approved template.
+
+Staff reminders need no setting. Each morning the notification bell (and push, for subscribed staff) shows each person their own tasks due today or overdue, their lead follow-ups due, quotations expiring within seven days, and invoices that became overdue in the last week, filtered by the person's permissions.
+
+`npm run test:reminders` checks the schedule, the blockers, the staff controls and the staff reminder items.
+
 ## Rollout gates and limits
 
 ### Verification in this workspace

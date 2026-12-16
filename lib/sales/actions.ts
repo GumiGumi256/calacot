@@ -62,6 +62,13 @@ const messages: Record<string, string> = {
   whatsapp_contact_changed: "The contact or phone number changed. Refresh and try again.",
   whatsapp_delivery_retry_unavailable: "This WhatsApp message can't be retried. It may already be sending, may have reached WhatsApp, or the recipient has opted out. Refresh to see its latest status.",
   whatsapp_retry_unavailable: "Unable to retry. Check that this invoice is issued, the original phone has documented consent, and the recipient has not opted out.",
+  invoice_not_issued: "Reminders are only available for issued invoices.",
+  invoice_settled: "This invoice has no balance left to remind the client about.",
+  reminders_paused: "Reminders are paused for this invoice. Resume them first.",
+  payment_awaiting_verification: "This client has a payment waiting for verification. Verify or reject it before sending a reminder.",
+  invoice_due_missing: "This invoice has no due date, so a reminder can't say when payment is due.",
+  reminder_reason_required: "Give a reason for pausing reminders (3 to 500 characters).",
+  reminder_recent: "A reminder for this invoice was already sent in the last hour.",
   delivery_requires_reconciliation: "This message can't be retried because it is no longer marked as failed. It may already have been sent. Refresh to see its latest status.",
   delivery_in_progress: "This message is already being sent. Refresh in a moment to see its status.",
   invoiceable_project_required: "Select an open project (planned, active or on hold) that belongs to this client.",
@@ -460,4 +467,16 @@ export async function duplicateClients(
       sql`SELECT c.id,c.display_name AS name FROM clients c WHERE c.organization_id=${ctx.organizationId} AND (lower(c.display_name)=lower(${name.slice(0, 200)}) OR EXISTS(SELECT 1 FROM client_contacts cc WHERE cc.client_id=c.id AND cc.organization_id=c.organization_id AND ((nullif(${email.slice(0, 254)},'') IS NOT NULL AND cc.email=lower(${email.slice(0, 254)})) OR (nullif(${phone.slice(0, 30)},'') IS NOT NULL AND cc.phone=${phone.slice(0, 30)})))) LIMIT 5`,
     )
   ).rows;
+}
+
+/** Pause or resume automatic payment reminders for an invoice, or email the client a reminder now. */
+export async function invoiceReminderCommand(input: unknown) {
+  return mutation("invoices_issue", async (ctx, c) => {
+    const p = z.object({ invoiceId: z.uuid(), command: z.enum(["pause", "resume", "send"]), reason: z.string().trim().max(500).optional() }).parse(input);
+    const cfg = salesConfig();
+    if (p.command === "send" && cfg.mode !== "capture" && (!process.env.RESEND_API_KEY || !z.email().safeParse(cfg.from).success))
+      throw new Error("Email sending is not configured.");
+    await db.execute(sql`SELECT sales_invoice_reminder_command(${ctx.organizationId},${ctx.actor},${p.invoiceId}::uuid,${p.command},${p.reason ?? null},${json({ from: cfg.from, replyTo: cfg.replyTo })},${c}) AS result`);
+    return p.command;
+  });
 }
