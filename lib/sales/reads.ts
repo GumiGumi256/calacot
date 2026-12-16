@@ -157,6 +157,33 @@ export async function pickers(clientId?: string, search = "") {
     return { clients: [], projects: [], contacts: [], owners: [] };
   return cachedPickers(ctx.organizationId, clientId ?? "", search);
 }
+/** Options for a direct invoice: any open project of the client, with or without a quotation. */
+export async function invoicePickers(clientId?: string, search = "") {
+  const ctx = await staffContext("invoices_issue");
+  if (clientId && !z.uuid().safeParse(clientId).success)
+    return { clients: [], projects: [], contacts: [] };
+  return cachedInvoicePickers(ctx.organizationId, clientId ?? "", search);
+}
+async function cachedInvoicePickers(org: string, clientId: string, search: string) {
+  "use cache: remote";
+  adminCache(org);
+  const [clients, projects, contacts] = await Promise.all([
+    db.execute<{ id: string; name: string }>(
+      sql`SELECT id,display_name AS name FROM clients WHERE organization_id=${org} AND archived_at IS NULL AND display_name ILIKE ${"%" + search.replace(/[\\%_]/g, "\\$&") + "%"} ORDER BY display_name,id LIMIT 50`,
+    ),
+    clientId
+      ? db.execute<{ id: string; name: string; code: string; status: string; division: string; currency: string }>(
+          sql`SELECT id,name,code,status,division,currency FROM projects WHERE organization_id=${org} AND client_id=${clientId}::uuid AND status IN ('planned','active','on_hold') AND archived_at IS NULL ORDER BY name,id LIMIT 100`,
+        )
+      : Promise.resolve({ rows: [] }),
+    clientId
+      ? db.execute<{ id: string; name: string; email: string }>(
+          sql`SELECT id,name,email FROM client_contacts WHERE organization_id=${org} AND client_id=${clientId}::uuid AND email IS NOT NULL ORDER BY is_primary DESC,name LIMIT 20`,
+        )
+      : Promise.resolve({ rows: [] }),
+  ]);
+  return { clients: clients.rows, projects: projects.rows, contacts: contacts.rows };
+}
 async function cachedPickers(org: string, clientId: string, search: string) {
   "use cache: remote";
   adminCache(org);

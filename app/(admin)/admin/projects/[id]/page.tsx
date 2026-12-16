@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRightLeft, Building2, CalendarDays, FileText, Play, Plus, Tag, UserRound } from "lucide-react";
+import { ArrowRightLeft, Building2, CalendarDays, FileText, Play, Plus, ReceiptText, Tag, UserRound } from "lucide-react";
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
@@ -12,7 +12,9 @@ import {
   CardTitle,
   CardDescription,
   CardContent,
+  CardAction,
 } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { ProjectStart } from "@/components/sales/project-start";
 import { readProjectWorkspace } from "@/lib/projects/workspace";
 import { CreateProjectTask } from "@/components/admin/create-project-task";
@@ -74,6 +76,9 @@ export default async function Page({
   const createExpense = expenseOptions && expenseToday ? <ProjectExpenseCreate project={{ id, name: String(p.name), code: String(p.code), division: String(p.division), currency: String(p.currency) }} suppliers={expenseOptions.suppliers} members={workspace.members.map((m) => ({ id: String(m.id), project_id: id, name: String(m.name), detail: [m.responsibility, m.external_company].filter(Boolean).join(" · ") || null }))} today={expenseToday} verified={expenseOptions.verified} /> : null;
   // Agreed pay is visible to finance readers and to whoever manages the project team.
   const showPay = ctx.permissions.includes("expenses_read") || ctx.permissions.includes("projects_write");
+  // Starting needs the commercial agreement: an accepted quotation or an invoice issued for the project.
+  const canStart = p.status === "planned" && !p.archived_at && (!!p.quotation_version_id || (await db.execute(sql`SELECT 1 FROM invoices WHERE organization_id=${ctx.organizationId} AND project_id=${id}::uuid AND status='issued' LIMIT 1`)).rows.length > 0);
+  const canInvoice = ctx.permissions.includes("invoices_issue") && !p.archived_at && ["planned", "active", "on_hold"].includes(String(p.status));
   const staff = ctx.permissions.includes("projects_write") ? (await db.execute<{ id: string; name: string }>(sql`SELECT id,coalesce(display_name,clerk_user_id) AS name FROM staff_memberships WHERE organization_id=${ctx.organizationId} AND status='active' ORDER BY name,id LIMIT 100`)).rows : [];
   return (
     <PageContainer className="[--card-nested:var(--color-brand-white)] dark:[--card-nested:var(--surface-subtle)]">
@@ -84,7 +89,8 @@ export default async function Page({
             <div className="flex flex-wrap items-center gap-2 [&>button]:min-h-11 [&>button]:flex-1 sm:[&>button]:min-h-0 sm:[&>button]:flex-none">
               {createExpense}
               {ctx.permissions.includes("projects_write") && ["planned", "active", "on_hold"].includes(String(p.status)) && !p.archived_at && <ProjectFormDialog title="Add task" icon={<Plus aria-hidden="true" />}><CreateProjectTask projectId={id} taskId={randomUUID()} staff={staff} /></ProjectFormDialog>}
-              {ctx.permissions.includes("projects_write") && p.status === "planned" && !!p.quotation_version_id && <ProjectFormDialog title="Start project" icon={<Play aria-hidden="true" />}><ProjectStart id={id} /></ProjectFormDialog>}
+              {canInvoice && <Button variant="outline" nativeButton={false} render={<Link href={`/admin/invoices/new?projectId=${id}`} />}><ReceiptText aria-hidden="true" />Create invoice</Button>}
+              {ctx.permissions.includes("projects_write") && canStart && <ProjectFormDialog title="Start project" icon={<Play aria-hidden="true" />}><ProjectStart id={id} /></ProjectFormDialog>}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
               {ctx.permissions.includes("quotations_read") && (workspace.quotation ? <Link className="inline-flex items-center gap-2 py-2 font-medium underline-offset-4 hover:underline" href={`/admin/quotations/${workspace.quotation.id}`}><FileText className="size-4" aria-hidden="true" />Quotation {String(workspace.quotation.number || "Draft")} · version {String(workspace.quotation.version)}</Link> : <Link className="inline-flex items-center gap-2 py-2 font-medium underline-offset-4 hover:underline" href={`/admin/quotations?clientId=${p.client_id}`}><FileText className="size-4" aria-hidden="true" />Client quotations</Link>)}
@@ -115,7 +121,7 @@ export default async function Page({
         {workspace.teamPayments && <ProjectTeamPayments rows={workspace.teamPayments} payment={expenseOptions?.verified && expenseToday ? { projectId: id, today: expenseToday, options: expenseOptions.verified } : null} />}
       </section>
       <ProjectTeam projectId={id} currency={String(p.currency)} members={workspace.members} staff={staff} canManage={ctx.permissions.includes("projects_write") && !p.archived_at} showPay={showPay} />
-        {workspace.invoices && <Card><CardHeader><CardTitle>Invoices</CardTitle><CardDescription>Most recent 50 project invoices; balances use the existing ledger.</CardDescription></CardHeader><CardContent>{workspace.invoices.length ? <ul className="space-y-2 text-sm">{workspace.invoices.map(i => <li key={String(i.id)}><Link className="underline underline-offset-4" href={`/admin/invoices/${i.id}`}>{String(i.number || "Draft")}</Link> · {String(i.status)} · {String(i.currency)} {String(i.total)} · Due {String(i.balance)}</li>)}</ul> : <p className="text-sm text-muted-foreground">No invoices linked to this project.</p>}</CardContent></Card>}
+        {workspace.invoices && <Card><CardHeader><CardTitle>Invoices</CardTitle><CardDescription>Most recent 50 project invoices; balances use the existing ledger.</CardDescription>{canInvoice && <CardAction><Button size="sm" variant="outline" nativeButton={false} render={<Link href={`/admin/invoices/new?projectId=${id}`} />}><Plus aria-hidden="true" />New invoice</Button></CardAction>}</CardHeader><CardContent>{workspace.invoices.length ? <ul className="space-y-2 text-sm">{workspace.invoices.map(i => <li key={String(i.id)}><Link className="underline underline-offset-4" href={`/admin/invoices/${i.id}`}>{String(i.number || "Draft")}</Link> · {String(i.status)} · {String(i.currency)} {String(i.total)} · Due {String(i.balance)}</li>)}</ul> : <p className="text-sm text-muted-foreground">No invoices linked to this project.</p>}</CardContent></Card>}
         <Card><CardHeader><CardTitle>Project activity</CardTitle><CardDescription>Most recent 50 project updates.</CardDescription></CardHeader><CardContent>{workspace.activity.length ? <ul className="space-y-2 text-sm">{workspace.activity.map((a,i) => <li key={i}>{activityLabels[String(a.action)] ?? "Project updated"} · {String(a.actor_name || (a.actor_type === "system" ? "System" : "Staff member"))} · {displayDate(a.created_at)}</li>)}</ul> : <p className="text-sm text-muted-foreground">No project activity has been recorded.</p>}</CardContent></Card>
     </PageContainer>
   );

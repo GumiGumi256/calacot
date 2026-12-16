@@ -11,11 +11,12 @@ import {
   projectSchema,
   quoteSchema,
   commandSchema,
+  directInvoiceSchema,
 } from "./contracts";
 import { staffContext, type Permission } from "./permissions";
 import { salesConfig } from "./config";
 import { totals, scaled } from "./money";
-import { pickers } from "./reads";
+import { pickers, invoicePickers } from "./reads";
 import { headers } from "next/headers";
 import { currentUser, clerkClient } from "@clerk/nextjs/server";
 import { expireOrgData } from "@/lib/cache-tags";
@@ -61,6 +62,15 @@ const messages: Record<string, string> = {
   whatsapp_contact_changed: "The contact or phone number changed. Refresh and try again.",
   whatsapp_delivery_retry_unavailable: "This WhatsApp message can't be retried. It may already be sending, may have reached WhatsApp, or the recipient has opted out. Refresh to see its latest status.",
   whatsapp_retry_unavailable: "Unable to retry. Check that this invoice is issued, the original phone has documented consent, and the recipient has not opted out.",
+  invoiceable_project_required: "Select an open project (planned, active or on hold) that belongs to this client.",
+  invoice_currency_mismatch: "The project's currency changed. Refresh and check the invoice before issuing it.",
+  invoice_due_invalid: "Choose a due date from today up to one year ahead.",
+  invoice_title_required: "Give the invoice a title.",
+  invoice_key_conflict: "This invoice was already issued with different details. Refresh to start a new invoice.",
+  delivery_contact_required: "Choose a client contact with an email address to receive the invoice.",
+  issuer_configuration_missing: "Company details are missing. Add the company legal name in settings before issuing documents.",
+  client_archived: "This client is archived. Restore the client before billing them.",
+  invalid_totals: "The totals did not match the lines. Check every line and try again.",
   credit_requires_unallocated_balance:
     "Credit amount exceeds the unallocated balance, or this invoice requires a refund process.",
 };
@@ -205,6 +215,31 @@ export async function saveQuote(input: unknown) {
     },
   );
 }
+/** Configuration frozen into every issued commercial document: approved payment instructions and brand. */
+async function documentConfig(organizationId: string, cfg: ReturnType<typeof salesConfig>) {
+  const logo = await readFile(`${process.cwd()}/public/calacot-logo.png`);
+  const approved = await approvedPaymentInstructions(organizationId);
+  const instructions = [
+    approved.bank
+      ? `Bank: ${approved.bank.name}; account ${approved.bank.number}; ${approved.bank.account}; ${approved.bank.currency}${approved.bank.swift ? `; SWIFT ${approved.bank.swift}` : ""}`
+      : "",
+    approved.mobile
+      ? `Mobile money: ${approved.mobile.network}; ${approved.mobile.number}; ${approved.mobile.account}; ${approved.mobile.currency}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return {
+    ...cfg,
+    instructions,
+    brand: {
+      template: "calacot-commercial-v1",
+      logo: "calacot-logo.png",
+      logoSha256: createHash("sha256").update(logo).digest("hex"),
+      logoBase64: logo.toString("base64"),
+    },
+  };
+}
 export async function quotationCommand(input: unknown) {
   const p = commandSchema.parse(input);
   const permission =
@@ -239,30 +274,45 @@ export async function quotationCommand(input: unknown) {
         !p.acceptedBy?.trim())
     )
       throw new Error("acceptance_evidence_required");
-    const logo = await readFile(`${process.cwd()}/public/calacot-logo.png`);
-    const approved = await approvedPaymentInstructions(ctx.organizationId);
-    const instructions = [
-      approved.bank
-        ? `Bank: ${approved.bank.name}; account ${approved.bank.number}; ${approved.bank.account}; ${approved.bank.currency}${approved.bank.swift ? `; SWIFT ${approved.bank.swift}` : ""}`
-        : "",
-      approved.mobile
-        ? `Mobile money: ${approved.mobile.network}; ${approved.mobile.number}; ${approved.mobile.account}; ${approved.mobile.currency}`
-        : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
-    const config = {
-      ...cfg,
-      instructions,
-      brand: {
-        template: "calacot-commercial-v1",
-        logo: "calacot-logo.png",
-        logoSha256: createHash("sha256").update(logo).digest("hex"),
-        logoBase64: logo.toString("base64"),
-      },
-    };
+    const config = await documentConfig(ctx.organizationId, cfg);
     const r = await db.execute<{ result: { id: string; invoiceId?: string } }>(
       sql`SELECT sales_quote_command(${ctx.organizationId},${ctx.actor},${p.id}::uuid,${p.versionId}::uuid,${p.revision ?? null},${p.command},${json(p)},${json(config)},${c}) AS result`,
+    );
+    return r.rows[0].result;
+  });
+}
+/**
+ * Issue an invoice directly for a client's open project, without a quotation. One transaction numbers it,
+ * freezes the document, records the accounting event and queues the email (sales_invoice_create).
+ */
+export async function issueDirectInvoice(input: unknown) {
+  const parsed = directInvoiceSchema.safeParse(input);
+  if (!parsed.success)
+    return {
+      ok: false as const,
+      error: parsed.error.issues.map((i) => i.message).slice(0, 3).join("; "),
+    };
+  return mutation("invoices_issue", async (ctx, c) => {
+    const value = parsed.data;
+    const cfg = salesConfig();
+    if (cfg.mode !== "capture" && (!process.env.RESEND_API_KEY || !z.email().safeParse(cfg.from).success))
+      throw new Error("Sender configuration missing");
+    const contact = await db.execute<{ email: string | null }>(
+      sql`SELECT email FROM client_contacts WHERE organization_id=${ctx.organizationId} AND client_id=${value.clientId}::uuid AND id=${value.contactId}::uuid`,
+    );
+    const email = contact.rows[0]?.email;
+    if (!email || !z.email().safeParse(email).success) throw new Error("delivery_contact_required");
+    if (cfg.mode === "staging" && !cfg.allowlist.includes(email.toLowerCase()))
+      throw new Error("staging_recipient_not_allowed");
+    let calculated: ReturnType<typeof totals>;
+    try {
+      calculated = totals(value.items, cfg.taxRate);
+    } catch {
+      throw new Error("invalid_totals");
+    }
+    const config = await documentConfig(ctx.organizationId, cfg);
+    const r = await db.execute<{ result: { id: string; number: string; already: boolean } }>(
+      sql`SELECT sales_invoice_create(${ctx.organizationId},${ctx.actor},${json({ ...value, ...calculated })},${json(config)},${c}) AS result`,
     );
     return r.rows[0].result;
   });
@@ -383,12 +433,15 @@ export async function paymentCommand(input: unknown) {
 export async function getPickers(clientId?: string, search = "") {
   return pickers(clientId, search.slice(0, 200));
 }
+export async function getInvoicePickers(clientId?: string, search = "") {
+  return invoicePickers(clientId, search.slice(0, 200));
+}
 export async function startProject(id: string, evidence: string) {
   return mutation("projects_write", async (ctx, c) => {
     z.uuid().parse(id);
     z.string().trim().min(10).max(2000).parse(evidence);
     const r = await db.execute(
-      sql`WITH changed AS(UPDATE projects SET status='active',updated_at=now() WHERE id=${id}::uuid AND organization_id=${ctx.organizationId} AND status='planned' AND quotation_version_id IS NOT NULL AND archived_at IS NULL RETURNING id),audit AS(INSERT INTO audit_logs(organization_id,actor_clerk_user_id,actor_type,action,entity_type,entity_id,changes,request_id) SELECT ${ctx.organizationId},${ctx.actor},'staff','project.start','project',id::text,${JSON.stringify({ before: "planned", after: "active", evidence })}::jsonb,${c} FROM changed) SELECT id FROM changed`,
+      sql`WITH changed AS(UPDATE projects SET status='active',updated_at=now() WHERE id=${id}::uuid AND organization_id=${ctx.organizationId} AND status='planned' AND archived_at IS NULL AND (quotation_version_id IS NOT NULL OR EXISTS(SELECT 1 FROM invoices i WHERE i.organization_id=projects.organization_id AND i.project_id=projects.id AND i.status='issued')) RETURNING id),audit AS(INSERT INTO audit_logs(organization_id,actor_clerk_user_id,actor_type,action,entity_type,entity_id,changes,request_id) SELECT ${ctx.organizationId},${ctx.actor},'staff','project.start','project',id::text,${JSON.stringify({ before: "planned", after: "active", evidence })}::jsonb,${c} FROM changed) SELECT id FROM changed`,
     );
     if (!r.rows.length) throw new Error("Project unavailable");
     return id;

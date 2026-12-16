@@ -386,7 +386,7 @@ export function QuoteForm({
 }
 
 /** One numbered step of the builder: a heading, an optional one-line explanation, then its fields. */
-function Section({ step, id, title, description, last, children }: { step: number; id: string; title: string; description?: string; last?: boolean; children: React.ReactNode }) {
+export function Section({ step, id, title, description, last, children }: { step: number; id: string; title: string; description?: string; last?: boolean; children: React.ReactNode }) {
   return (
     <section aria-labelledby={`${id}-title`} className={cn("flex flex-col gap-4 py-6 first:pt-0", !last && "border-b border-border")}>
       <div className="flex items-start gap-3">

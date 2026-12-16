@@ -76,6 +76,8 @@ export async function renderCommercialPdf(d: DocumentSnapshot, draft = false, ve
   });
   if (d.items.length > 100 || JSON.stringify(d).length > 500000)
     throw new Error("document_size_limit");
+  // An invoice issued without a quotation: no revision, no accepted schedule (0032_direct_invoices.sql).
+  const direct = d.billingPurpose === "direct";
   const pdf = (
     <Document title={`${d.type} ${d.number}`} author={d.issuer.legalName}>
       <Page size="A4" style={s.page}>
@@ -88,7 +90,7 @@ export async function renderCommercialPdf(d: DocumentSnapshot, draft = false, ve
           />
           <View style={s.meta}>
             <Text>
-              {d.type.toUpperCase()} {d.number} / R{d.version}
+              {d.type.toUpperCase()} {d.number}{direct ? "" : ` / R${d.version}`}
             </Text>
             <Text>Issued {d.issuedAt.slice(0, 10)}</Text>
             <Text>
@@ -123,10 +125,12 @@ export async function renderCommercialPdf(d: DocumentSnapshot, draft = false, ve
             <Text>Customer tax identifier: {d.customer.taxIdentifier}</Text>
           )}
         </View>
-        <View style={s.section}>
-          <Text>Scope</Text>
-          <Text>{d.scope}</Text>
-        </View>
+        {(!direct || d.scope) && (
+          <View style={s.section}>
+            <Text>{direct ? "Description" : "Scope"}</Text>
+            <Text>{d.scope}</Text>
+          </View>
+        )}
         {d.deliverables.length > 0 && (
           <View style={s.section}>
             <Text>Deliverables</Text>
@@ -185,7 +189,12 @@ export async function renderCommercialPdf(d: DocumentSnapshot, draft = false, ve
               : ""}
           </Text>
         </View>
-        {isAgreedOnApproval(d.schedules) ? (
+        {direct ? (
+          <View style={s.section}>
+            <Text>Payment terms</Text>
+            <Text>Payment is due by {d.due.slice(0, 10)}.</Text>
+          </View>
+        ) : isAgreedOnApproval(d.schedules) ? (
           <View style={s.section}>
             <Text>Payment terms</Text>
             <Text>To be agreed upon approval of this quotation.</Text>
@@ -201,10 +210,12 @@ export async function renderCommercialPdf(d: DocumentSnapshot, draft = false, ve
             ))}
           </View>
         )}
-        <View style={s.section}>
-          <Text>Terms</Text>
-          <Text>{d.terms}</Text>
-        </View>
+        {(!direct || d.terms) && (
+          <View style={s.section}>
+            <Text>Terms</Text>
+            <Text>{d.terms}</Text>
+          </View>
+        )}
         {d.instructions && (
           <View style={s.section}>
             <Text>Approved payment instructions</Text>

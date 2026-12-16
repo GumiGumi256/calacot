@@ -208,7 +208,7 @@ export async function transitionProject(_: {ok:boolean;message:string}, data:For
   } catch (error) {
     const detail = error instanceof Error ? `${error.message} ${String(error.cause || "")}` : String(error);
     if (detail.includes("project_exception_required")) return {ok:false,message:"Required work remains. Record an exception of at least 10 characters to close this project."};
-    if (detail.includes("confirmed_quotation_required")) return {ok:false,message:"A confirmed quotation is required for this transition."};
+    if (detail.includes("confirmed_quotation_required")) return {ok:false,message:"A confirmed quotation or an issued invoice is required for this transition."};
     return {ok:false,message:"The transition is unavailable or the project changed. Refresh and try again."};
   }
 }

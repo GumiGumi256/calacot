@@ -32,7 +32,11 @@ export function InvoiceEmail({ d, url }: { d: DocumentSnapshot; url: string }) {
     <CommercialEmail
       d={d}
       url={url}
-      message={`Your project agreement is confirmed. This invoice covers ${d.billingPolicy === "deposit" ? "the initial deposit per your agreed schedule" : "the full agreed amount"}. Payment remains due; confirmation does not indicate payment receipt or that work has begun.`}
+      message={
+        d.billingPurpose === "direct"
+          ? `Please find attached your invoice for ${d.project}. Payment is due by ${d.due.slice(0, 10)}.`
+          : `Your project agreement is confirmed. This invoice covers ${d.billingPolicy === "deposit" ? "the initial deposit per your agreed schedule" : "the full agreed amount"}. Payment remains due; confirmation does not indicate payment receipt or that work has begun.`
+      }
     />
   );
 }
@@ -73,7 +77,7 @@ function CommercialEmail({
           <Text>Hello {d.customer.name},</Text>
           <Text>{message}</Text>
           <Text>
-            {d.number} / R{d.version}
+            {d.number}{d.billingPurpose === "direct" ? "" : ` / R${d.version}`}
             <br />
             Project: {d.project}
             <br />

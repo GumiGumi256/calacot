@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
-import { DownloadIcon } from "lucide-react";
+import Link from "next/link";
+import { DownloadIcon, PlusIcon } from "lucide-react";
 import { parseQuery, type Entity } from "@/lib/sales/contracts";
 import { readList } from "@/lib/sales/reads";
 import { staffContext } from "@/lib/sales/permissions";
@@ -50,6 +51,11 @@ export async function SalesListPage({
   const create =
     entity === "clients" && data.permissions.includes("clients_write") ? <ClientForm /> :
     canCreateProject ? <ProjectSheet initialOpen={initialOpen} selectedClient={selectedClient} /> :
+    entity === "invoices" && data.permissions.includes("invoices_issue") ? (
+      <Button nativeButton={false} render={<Link href="/admin/invoices/new" />} title="Bill a client for project work without a quotation">
+        <PlusIcon /> New invoice
+      </Button>
+    ) :
     undefined;
   const exportHref = ["invoices", "clients"].includes(entity)
     ? `/api/sales/${entity}/export?${new URLSearchParams(Object.entries(data.query).map(([k, v]) => [k, String(v)]))}`
