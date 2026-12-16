@@ -12,6 +12,7 @@ import { formatDate } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { FilterSheet } from "@/components/filters/filter-sheet";
 import { NativeSelect } from "@/components/ui/native-select";
+import { NewTask } from "@/components/admin/new-task";
 
 type Params = Record<string, string | string[] | undefined>;
 export default async function TasksPage({ searchParams }: { searchParams: Promise<Params> }) {
@@ -31,9 +32,11 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const [tasks, staff, projects] = await Promise.all([
     db.execute(sql`SELECT t.id,t.title,t.status,t.priority,t.due_at,p.id AS project_id,p.name AS project_name,coalesce(s.display_name,s.clerk_user_id) AS assignee FROM tasks t JOIN projects p ON p.id=t.project_id AND p.organization_id=t.organization_id LEFT JOIN staff_memberships s ON s.id=t.assignee_id AND s.organization_id=t.organization_id WHERE ${sql.join(where, sql` AND `)} ORDER BY t.due_at NULLS LAST,t.id LIMIT 100`),
     db.execute<{ id: string; name: string }>(sql`SELECT id,coalesce(display_name,clerk_user_id) AS name FROM staff_memberships WHERE organization_id=${ctx.organizationId} AND status='active' ORDER BY name,id LIMIT 100`),
-    db.execute<{ id: string; name: string }>(sql`SELECT id,name FROM projects WHERE organization_id=${ctx.organizationId} AND archived_at IS NULL ORDER BY name,id LIMIT 100`),
+    db.execute<{ id: string; name: string; status: string }>(sql`SELECT id,name,status FROM projects WHERE organization_id=${ctx.organizationId} AND archived_at IS NULL ORDER BY name,id LIMIT 100`),
   ]);
   const filtered = !!(status || priority || assignee || project);
+  const canCreate = ctx.permissions.includes("projects_write");
+  const openProjects = projects.rows.filter((p) => ["planned", "active", "on_hold"].includes(p.status)).map(({ id, name }) => ({ id, name }));
   const field = "flex flex-col gap-2 text-sm font-medium";
   const label = (v: string) => v[0].toUpperCase() + v.slice(1).replaceAll("_", " ");
   const taskFilters = <>
@@ -44,7 +47,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   </>;
   return (
     <PageContainer>
-      <PageHeader title="Project tasks" description="Work assigned across projects. Filter by person, project, status and priority; showing up to 100 tasks, soonest due first." />
+      <PageHeader title="Project tasks" description="Work assigned across projects. Filter by person, project, status and priority; showing up to 100 tasks, soonest due first." primaryAction={canCreate ? <NewTask projects={openProjects} staff={staff.rows} defaultProjectId={project} /> : undefined} />
       <form method="get" className="hidden flex-wrap items-end gap-3 md:flex">
         {taskFilters}
         <div className="flex gap-2">
@@ -75,7 +78,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         </ul>
       ) : (
         <div className="surface-card overflow-hidden">
-          {filtered ? <EmptyState kind="filtered-out" action={<Button variant="outline" size="sm" nativeButton={false} render={<Link href="/admin/tasks" />}>Clear filters</Button>} /> : <EmptyState kind="no-records" title="No project tasks yet" description="Tasks are added from a project's page." />}
+          {filtered ? <EmptyState kind="filtered-out" action={<Button variant="outline" size="sm" nativeButton={false} render={<Link href="/admin/tasks" />}>Clear filters</Button>} /> : <EmptyState kind="no-records" title="No project tasks yet" description={canCreate ? "Use New task to add one to an open project." : "Tasks are added to projects by staff who manage them."} />}
         </div>
       )}
     </PageContainer>
