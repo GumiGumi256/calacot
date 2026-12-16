@@ -62,6 +62,8 @@ const messages: Record<string, string> = {
   whatsapp_contact_changed: "The contact or phone number changed. Refresh and try again.",
   whatsapp_delivery_retry_unavailable: "This WhatsApp message can't be retried. It may already be sending, may have reached WhatsApp, or the recipient has opted out. Refresh to see its latest status.",
   whatsapp_retry_unavailable: "Unable to retry. Check that this invoice is issued, the original phone has documented consent, and the recipient has not opted out.",
+  delivery_requires_reconciliation: "This message can't be retried because it is no longer marked as failed. It may already have been sent. Refresh to see its latest status.",
+  delivery_in_progress: "This message is already being sent. Refresh in a moment to see its status.",
   invoiceable_project_required: "Select an open project (planned, active or on hold) that belongs to this client.",
   invoice_currency_mismatch: "The project's currency changed. Refresh and check the invoice before issuing it.",
   invoice_due_invalid: "Choose a due date from today up to one year ahead.",
