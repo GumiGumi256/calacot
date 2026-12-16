@@ -1,5 +1,5 @@
 import { RefreshStaff } from "@/components/admin/refresh-staff";
-import { readLeads, type SearchParams } from "@/lib/admin/reads";import { LeadUpdateForm } from "@/components/admin/lead-update-form";import { LeadConversion } from "@/components/admin/lead-conversion";import Link from "next/link";import { label, leadStatuses, leadTypes } from "@/lib/admin/options";import { FilterBar, Pager, fmtDate } from "@/components/admin/list-controls";import { Badge } from "@/components/ui/badge";import { NativeSelect } from "@/components/ui/native-select";
+import { readLeads, type SearchParams } from "@/lib/admin/reads";import { LeadUpdateForm } from "@/components/admin/lead-update-form";import { LeadSheet } from "@/components/admin/lead-sheet";import { LeadActivity } from "@/components/admin/lead-activity";import { StatusBadge } from "@/components/ui/status-badge";import { Button, buttonVariants } from "@/components/ui/button";import { Fragment } from "react";import { LeadConversion } from "@/components/admin/lead-conversion";import Link from "next/link";import { label, leadStatuses, leadTypes } from "@/lib/admin/options";import { FilterBar, Pager, fmtDate } from "@/components/admin/list-controls";import { Badge } from "@/components/ui/badge";import { NativeSelect } from "@/components/ui/native-select";
 import { PageHeader } from "@/components/layout/page-header";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card, CardContent } from "@/components/ui/card";import {
@@ -10,6 +10,8 @@ import { Card, CardContent } from "@/components/ui/card";import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+
+const cap = (v: string) => v.charAt(0).toUpperCase() + v.slice(1);
 
 export default async function Page({
   searchParams,
@@ -45,7 +47,7 @@ export default async function Page({
               { name: "followUp", label: "Follow-up date", type: "date" },
             ]}
           />
-          <form method="get" className="flex flex-wrap items-end gap-2"><label htmlFor="assignee-filter">Assigned employee</label><NativeSelect id="assignee-filter" name="assignee" defaultValue={data.filters.assignee}><option value="">All</option><option value="unassigned">Unassigned</option>{data.staff.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</NativeSelect><button className="rounded-md border px-3 py-2" type="submit">Filter</button></form>
+          <form method="get" className="flex flex-wrap items-end gap-2"><label htmlFor="assignee-filter">Assigned employee</label><NativeSelect id="assignee-filter" name="assignee" defaultValue={data.filters.assignee}><option value="">All</option><option value="unassigned">Unassigned</option>{data.staff.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</NativeSelect><Button type="submit" variant="outline">Filter</Button></form>
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>
@@ -55,74 +57,113 @@ export default async function Page({
                   <TableHead>Service</TableHead>
                   <TableHead>Source</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead>Owner</TableHead>
                   <TableHead>Received</TableHead>
-                  <TableHead>Details</TableHead>
+                  <TableHead><span className="sr-only">Actions</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {data.rows.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={7} className="text-center">
+                    <TableCell colSpan={8} className="text-center">
                       No leads match these filters.
                     </TableCell>
                   </TableRow>
                 )}
-                {data.rows.map((l) => (
-                  <TableRow key={l.id} className="align-top">
-                    <TableCell className="font-medium">
-                      <div>{l.full_name}</div>
-                      {l.source === "whatsapp" && (
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          <Badge variant="neutral">WhatsApp</Badge>
-                          {l.qualification && (
-                            <Badge
-                              variant={l.qualification.temperature === "hot" ? "danger" : l.qualification.temperature === "warm" ? "warning" : "info"}
-                              title={l.qualification.reasons.join(" · ")}
-                              className="capitalize"
-                            >
-                              {l.qualification.temperature} · {l.qualification.score}
-                            </Badge>
-                          )}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {l.email && <div>{l.email}</div>}
-                      <div className="text-muted-foreground">{l.phone}</div>
-                    </TableCell>
-                    <TableCell className="capitalize">{l.service}</TableCell>
-                    <TableCell className="capitalize">{label(l.type)}</TableCell>
-                    <TableCell>
-                      <Badge variant="secondary" className="capitalize">
-                        {label(l.status)}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>{fmtDate(l.created_at)}</TableCell>
-                    <TableCell className="min-w-64 whitespace-normal">
-                      <p className="text-sm text-muted-foreground">{data.staff.find(s => s.id === l.assigned_staff_id)?.name ?? (l.assigned_staff_id ? "Unavailable employee" : "Unassigned")}{l.follow_up_on && <> · Follow-up {l.follow_up_on}{l.overdue && <strong className="text-destructive"> overdue</strong>}</>}</p>
-                      <details>
-                        <summary className="cursor-pointer text-sm">Open</summary>
-                        <dl className="mt-2 flex flex-col gap-1 text-sm">
-                          {l.preferred_date && (
-                            <p>
-                              Preferred: {fmtDate(l.preferred_date)} {l.preferred_time}
-                            </p>
-                          )}
-                          {l.project_location && <p>Location: {l.project_location}</p>}
-                          {l.estimated_budget && <p>Budget: {l.estimated_budget}</p>}
-                          {l.timeline && <p>Timeline: {l.timeline}</p>}
-                          {l.project_overview && <p>{l.project_overview}</p>}
-                        </dl>
-                        {data.canWrite && (
-                          <LeadUpdateForm id={l.id} status={l.status} notes={l.admin_notes ?? ""} division={l.division ?? ""} assignee={l.assigned_staff_id ?? ""} followUpOn={l.follow_up_on ?? ""} followUpNotes={l.follow_up_notes ?? ""} staff={data.staff} />
+                {data.rows.map((l) => {
+                  const owner = data.staff.find((s) => s.id === l.assigned_staff_id)?.name ?? (l.assigned_staff_id ? "Unavailable employee" : "Unassigned");
+                  const details: [string, string][] = [
+                    ["Email", l.email ?? ""],
+                    ["Phone", l.phone],
+                    ["Service", cap(l.service)],
+                    ["Source", cap(label(l.type))],
+                    ["Department", cap(l.division ?? "")],
+                    ["Received", fmtDate(l.created_at)],
+                    ["Preferred", l.preferred_date ? `${fmtDate(l.preferred_date)} ${l.preferred_time ?? ""}`.trim() : ""],
+                    ["Location", l.project_location ?? ""],
+                    ["Budget", l.estimated_budget ?? ""],
+                    ["Timeline", l.timeline ?? ""],
+                  ];
+                  return (
+                    <TableRow key={l.id}>
+                      <TableCell className="font-medium">
+                        <div>{l.full_name}</div>
+                        {l.source === "whatsapp" && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            <Badge variant="neutral">WhatsApp</Badge>
+                            {l.qualification && (
+                              <Badge
+                                variant={l.qualification.temperature === "hot" ? "danger" : l.qualification.temperature === "warm" ? "warning" : "info"}
+                                title={l.qualification.reasons.join(" · ")}
+                                className="capitalize"
+                              >
+                                {l.qualification.temperature} · {l.qualification.score}
+                              </Badge>
+                            )}
+                          </div>
                         )}
-                        {l.follow_up_on && <p className="mt-2 text-sm">Follow-up: {l.follow_up_on} {l.overdue && <strong className="text-destructive">Overdue</strong>} {l.follow_up_notes}</p>}
-                        {l.client_id ? <p className="mt-3"><Link className="underline" href={`/admin/clients/${l.client_id}`}>Open linked client</Link>{data.canProject && <> · <Link className="underline" href={`/admin/projects/new?clientId=${l.client_id}`}>Create project</Link></>}</p> : data.canConvert && l.status === "qualified" ? <LeadConversion id={l.id} name={l.full_name} email={l.email ?? ""} phone={l.phone} division={l.division ?? ""} canProject={data.canProject} /> : null}
-                        <h3 className="mt-4 text-sm font-medium">Recent activity</h3>{l.activity.length ? <ul className="mt-2 space-y-2 text-sm">{l.activity.map((event, index) => <li key={`${event.created_at}-${index}`}>{label(event.action)} · {event.actor} · {fmtDate(event.created_at)}{Object.keys(event.changes).length > 0 && <pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(event.changes, null, 2)}</pre>}</li>)}</ul> : <p className="text-sm text-muted-foreground">No recorded activity.</p>}
-                      </details>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                      </TableCell>
+                      <TableCell>
+                        {l.email && <div>{l.email}</div>}
+                        <div className="text-muted-foreground">{l.phone}</div>
+                      </TableCell>
+                      <TableCell className="capitalize">{l.service}</TableCell>
+                      <TableCell className="capitalize">{label(l.type)}</TableCell>
+                      <TableCell><StatusBadge domain="lead" status={l.status} /></TableCell>
+                      <TableCell>
+                        <div>{owner}</div>
+                        {l.follow_up_on && (
+                          <div className={l.overdue ? "text-destructive-text" : "text-muted-foreground"}>
+                            Follow-up {l.follow_up_on}{l.overdue && " · overdue"}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell>{fmtDate(l.created_at)}</TableCell>
+                      <TableCell className="text-right">
+                        <LeadSheet name={l.full_name} description={`${label(l.type)} · received ${fmtDate(l.created_at)}`}>
+                          <section className="flex flex-col gap-3" aria-label="Lead details">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <StatusBadge domain="lead" status={l.status} />
+                              <span className="text-muted-foreground">{owner}{l.follow_up_on && <> · Follow-up {l.follow_up_on}{l.overdue && <strong className="text-destructive-text"> overdue</strong>}</>}</span>
+                            </div>
+                            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+                              {details.filter(([, value]) => value).map(([name, value]) => (
+                                <Fragment key={name}>
+                                  <dt className="text-muted-foreground">{name}</dt>
+                                  <dd className="break-words">{value}</dd>
+                                </Fragment>
+                              ))}
+                            </dl>
+                            {l.project_overview && <p className="rounded-lg border bg-muted/30 p-3 break-words whitespace-pre-line">{l.project_overview}</p>}
+                          </section>
+                          {(l.client_id || (data.canConvert && l.status === "qualified")) && (
+                            <section className="flex flex-col gap-2 border-t pt-4" aria-label="Client">
+                              <h3 className="font-semibold">Client</h3>
+                              {l.client_id ? (
+                                <div className="flex flex-wrap gap-2">
+                                  <Link className={buttonVariants({ variant: "outline", size: "sm" })} href={`/admin/clients/${l.client_id}`}>Open linked client</Link>
+                                  {data.canProject && <Link className={buttonVariants({ variant: "outline", size: "sm" })} href={`/admin/projects/new?clientId=${l.client_id}`}>Create project</Link>}
+                                </div>
+                              ) : (
+                                <LeadConversion id={l.id} name={l.full_name} email={l.email ?? ""} phone={l.phone} division={l.division ?? ""} canProject={data.canProject} />
+                              )}
+                            </section>
+                          )}
+                          {data.canWrite && (
+                            <section className="flex flex-col gap-3 border-t pt-4" aria-label="Update lead">
+                              <h3 className="font-semibold">Update lead</h3>
+                              <LeadUpdateForm id={l.id} status={l.status} notes={l.admin_notes ?? ""} division={l.division ?? ""} assignee={l.assigned_staff_id ?? ""} followUpOn={l.follow_up_on ?? ""} followUpNotes={l.follow_up_notes ?? ""} staff={data.staff} />
+                            </section>
+                          )}
+                          <section className="flex flex-col gap-3 border-t pt-4" aria-label="Activity">
+                            <h3 className="font-semibold">Activity</h3>
+                            <LeadActivity events={l.activity} staff={data.staff} />
+                          </section>
+                        </LeadSheet>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>

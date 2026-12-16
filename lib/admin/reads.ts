@@ -123,7 +123,7 @@ async function cachedReadLeads(ctx: Awaited<ReturnType<typeof staffContext>>, ra
     canRefreshStaff: ctx.role === "org:admin",
     canConvert: ctx.permissions.includes("leads_write") && ctx.permissions.includes("clients_write") && ctx.permissions.includes("clients_read"),
     canProject: ctx.permissions.includes("projects_write"),
-    staff: (await db.execute<{ id: string; name: string }>(sql`SELECT id,coalesce(display_name,clerk_user_id) AS name FROM staff_memberships WHERE organization_id=${ctx.organizationId} AND status='active' ORDER BY name LIMIT 100`)).rows,
+    staff: (await db.execute<{ id: string; name: string; clerkUserId: string }>(sql`SELECT id,coalesce(display_name,clerk_user_id) AS name,clerk_user_id AS "clerkUserId" FROM staff_memberships WHERE organization_id=${ctx.organizationId} AND status='active' ORDER BY name LIMIT 100`)).rows,
   };
 }
 
