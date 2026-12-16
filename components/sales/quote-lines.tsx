@@ -38,6 +38,9 @@ function lineTotal(line: QuoteLine, taxRate: string) {
   try { return totals([line], taxRate).items[0]; } catch { return null; }
 }
 
+/** Amounts are stored as plain decimals: thousands separators typed or pasted (5,750,000 or 5 750 000) are dropped. */
+const plainNumber = (v: string) => v.replace(/[\s,'_]/g, "");
+
 const cell = "flex min-w-0 flex-col gap-1";
 const cellLabel = "type-label text-muted-foreground @3xl/lines:sr-only";
 
@@ -137,7 +140,7 @@ export function QuoteLines({ lines, onChange, division, currency, taxRate, canOv
 
                 <div className={cell}>
                   <label htmlFor={isCatalogue ? `${line._key}-focus` : `${line._key}-qty`} className={cellLabel}>Quantity</label>
-                  <Input id={isCatalogue ? `${line._key}-focus` : `${line._key}-qty`} aria-label={`Line ${n} quantity`} inputMode="decimal" value={line.quantity} className="tabular-nums" onChange={(e) => set(i, { quantity: e.target.value.trim() })} />
+                  <Input id={isCatalogue ? `${line._key}-focus` : `${line._key}-qty`} aria-label={`Line ${n} quantity`} inputMode="decimal" value={line.quantity} className="tabular-nums" onChange={(e) => set(i, { quantity: plainNumber(e.target.value) })} />
                 </div>
                 <div className={cell}>
                   <label htmlFor={`${line._key}-unit`} className={cellLabel}>Unit</label>
@@ -148,12 +151,12 @@ export function QuoteLines({ lines, onChange, division, currency, taxRate, canOv
                   <Input id={`${line._key}-price`} aria-label={`Line ${n} unit price in ${currency}`} inputMode="decimal" value={line.unitPrice} readOnly={isCatalogue && !canOverride} aria-readonly={isCatalogue && !canOverride}
                     aria-describedby={overridden ? `${line._key}-override` : undefined}
                     title={isCatalogue ? (canOverride ? "Catalogue price; changing it records an override" : "Catalogue price; you can't override it") : undefined}
-                    className={cn("tabular-nums", isCatalogue && !canOverride && "bg-muted")} onChange={(e) => set(i, { unitPrice: e.target.value.trim() })} />
+                    className={cn("tabular-nums", isCatalogue && !canOverride && "bg-muted")} onChange={(e) => set(i, { unitPrice: plainNumber(e.target.value) })} />
                   {overridden && <span id={`${line._key}-override`} className="type-caption">Catalogue {line._ref}</span>}
                 </div>
                 <div className={cell}>
                   <label htmlFor={`${line._key}-disc`} className={cellLabel}>Discount</label>
-                  <Input id={`${line._key}-disc`} aria-label={`Line ${n} discount amount`} inputMode="decimal" value={line.discountAmount} className="tabular-nums" onChange={(e) => set(i, { discountAmount: e.target.value.trim() })} />
+                  <Input id={`${line._key}-disc`} aria-label={`Line ${n} discount amount`} inputMode="decimal" value={line.discountAmount} className="tabular-nums" onChange={(e) => set(i, { discountAmount: plainNumber(e.target.value) })} />
                 </div>
                 <div className={cn(cell, "@3xl/lines:items-end @3xl/lines:pt-2")}>
                   <span className={cellLabel}>Line total</span>
