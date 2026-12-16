@@ -232,6 +232,13 @@
       "when": 1797399175588,
       "tag": "0032_direct_invoices",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797402323757,
+      "tag": "0033_direct_invoice_receipts",
+      "breakpoints": true
     }
   ]
 }

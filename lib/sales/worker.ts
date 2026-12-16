@@ -110,8 +110,8 @@ async function attempt(job: SalesJob, d: Intent) {
   if (d.channel === "whatsapp") {
     const consent = await db.execute<{ whatsapp_consent_at: string | null; whatsapp_consent_source: string | null }>(
       sql`SELECT cc.whatsapp_consent_at,cc.whatsapp_consent_source FROM invoices i
-        JOIN quotation_versions v ON v.id=i.quotation_version_id AND v.organization_id=i.organization_id
-        JOIN client_contacts cc ON cc.id=v.delivery_contact_id AND cc.client_id=i.client_id AND cc.organization_id=i.organization_id
+        LEFT JOIN quotation_versions v ON v.id=i.quotation_version_id AND v.organization_id=i.organization_id
+        JOIN client_contacts cc ON cc.id=coalesce(i.delivery_contact_id,v.delivery_contact_id) AND cc.client_id=i.client_id AND cc.organization_id=i.organization_id
         WHERE i.organization_id=${d.organization_id} AND i.id=${d.entity_id}::uuid AND i.status='issued' AND cc.phone=${d.recipient} LIMIT 1`,
     );
     const contact = await db.execute<{ opted_out_at: string | null }>(

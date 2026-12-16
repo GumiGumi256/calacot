@@ -16,6 +16,8 @@ Invoice template, suggested name `calacot_invoice_ready`:
 
 Meta body examples in order: `Jane Doe`, `Kampala Residence`, `CAL-Q-2026-000001`, `CAL-I-2026-000001`. Button text: `View invoice`.
 
+Invoices issued directly for a project, without a quotation, use the same template; `{{3}}` carries the invoice title.
+
 Receipt template, suggested name `calacot_payment_receipt`:
 
 > Hello {{1}}, we have verified your payment. Receipt {{2}} is available for invoice {{3}}; the amount applied is {{4}}. You can view and download your receipt using the button below.

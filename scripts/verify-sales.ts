@@ -401,6 +401,7 @@ async function main() {
   const key = randomUUID();
   await pg.exec(await readFile("drizzle-current/0016_payment_confirmations.sql", "utf8"));
   await pg.exec(await readFile("drizzle-current/0020_whatsapp_receipt_notifications.sql", "utf8"));
+  await pg.exec(await readFile("drizzle-current/0033_direct_invoice_receipts.sql", "utf8"));
   const payment = {
     command: "submit",
     invoiceId: iid,

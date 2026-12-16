@@ -22,7 +22,7 @@ import {
   scopedForeignKey,
 } from "./common";
 import { organizations } from "./organization";
-import { clients } from "./clients";
+import { clientContacts, clients } from "./clients";
 import { quotationVersions } from "./quotations";
 import { projects } from "./projects";
 import { services } from "./services";
@@ -38,6 +38,8 @@ export const invoices = pgTable(
     clientId: uuid("client_id").notNull(),
     projectId: uuid("project_id"),
     quotationVersionId: uuid("quotation_version_id"),
+    // Contact a direct invoice was issued to (WhatsApp and receipts). Quotation invoices use the version contact.
+    deliveryContactId: uuid("delivery_contact_id"),
     billingPurpose: text("billing_purpose"),
     billingScheduleId: uuid("billing_schedule_id"),
     documentSnapshot: jsonb("document_snapshot").$type<DocumentSnapshot>(),
@@ -105,6 +107,13 @@ export const invoices = pgTable(
       t.quotationVersionId,
       quotationVersions.organizationId,
       quotationVersions.id,
+    ),
+    scopedForeignKey(
+      "invoices_delivery_contact_fk",
+      t.organizationId,
+      t.deliveryContactId,
+      clientContacts.organizationId,
+      clientContacts.id,
     ),
     allowed("invoices_status_check", t.status, ["draft", "issued", "void"]),
     allowed("invoices_currency_check", t.currency, currencies),
