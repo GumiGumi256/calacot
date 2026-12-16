@@ -7,8 +7,39 @@
 --
 -- Direct invoices reuse the approved invoice template; its quotation parameter carries the invoice title.
 -- Receipts use the existing receipt template unchanged.
+--
+-- WhatsApp invoice notices and receipts also go to every other contact of the client who has a phone and
+-- documented consent, not only the chosen contact. sales_intent, through which every invoice WhatsApp
+-- message is queued, adds one intent per such contact (payload.contactId, its own outbox key). The worker
+-- re-checks consent and opt-out for each recipient at send time.
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS delivery_contact_id uuid;
+--> statement-breakpoint
+CREATE OR REPLACE FUNCTION sales_intent(org text, entity text, eid uuid, channel text, recipient text, payload jsonb, correlation text, logical_key text) RETURNS uuid LANGUAGE plpgsql AS $$
+DECLARE iid uuid := gen_random_uuid(); extra uuid; cc client_contacts;
+BEGIN
+  INSERT INTO delivery_intents(id,organization_id,entity_type,entity_id,channel,recipient,payload,correlation_id)
+  VALUES(iid,org,entity,eid,channel,recipient,payload,correlation);
+  INSERT INTO automation_outbox(organization_id,event_type,aggregate_type,aggregate_id,payload,idempotency_key)
+  VALUES(org,'sales.delivery',entity,eid::text,jsonb_build_object('intentId',iid),logical_key);
+  -- Invoice WhatsApp messages also go to the client's other consented contacts, once per phone number.
+  IF channel='whatsapp' AND entity='invoice' AND payload->>'contactId' IS NULL THEN
+    FOR cc IN
+      SELECT DISTINCT ON (c.phone) c.* FROM client_contacts c
+      JOIN invoices i ON i.client_id=c.client_id AND i.organization_id=c.organization_id
+      WHERE i.id=eid AND i.organization_id=org AND nullif(trim(coalesce(c.phone,'')),'') IS NOT NULL AND c.phone IS DISTINCT FROM recipient
+        AND c.whatsapp_consent_at IS NOT NULL AND nullif(trim(coalesce(c.whatsapp_consent_source,'')),'') IS NOT NULL
+      ORDER BY c.phone,c.is_primary DESC,c.created_at,c.id
+    LOOP
+      extra:=gen_random_uuid();
+      INSERT INTO delivery_intents(id,organization_id,entity_type,entity_id,channel,recipient,payload,correlation_id)
+      VALUES(extra,org,entity,eid,channel,cc.phone,payload||jsonb_build_object('contactId',cc.id,'consentAt',cc.whatsapp_consent_at,'consentSource',cc.whatsapp_consent_source),correlation);
+      INSERT INTO automation_outbox(organization_id,event_type,aggregate_type,aggregate_id,payload,idempotency_key)
+      VALUES(org,'sales.delivery',entity,eid::text,jsonb_build_object('intentId',extra),logical_key||'/contact/'||cc.id);
+    END LOOP;
+  END IF;
+  RETURN iid;
+END $$;
 --> statement-breakpoint
 DO $$ BEGIN
   ALTER TABLE invoices ADD CONSTRAINT invoices_delivery_contact_fk FOREIGN KEY (organization_id,delivery_contact_id) REFERENCES client_contacts(organization_id,id) ON DELETE restrict;
@@ -126,7 +157,7 @@ BEGIN
     LEFT JOIN quotation_versions v ON v.id = i.quotation_version_id AND v.organization_id = i.organization_id
     WHERE d.organization_id = NEW.organization_id AND d.channel = 'whatsapp' AND d.entity_type = 'invoice'
       AND i.organization_id = d.organization_id AND i.id = d.entity_id AND i.client_id = NEW.client_id
-      AND coalesce(i.delivery_contact_id, v.delivery_contact_id) = NEW.id
+      AND coalesce((d.payload->>'contactId')::uuid, i.delivery_contact_id, v.delivery_contact_id) = NEW.id
       AND d.recipient IS NOT DISTINCT FROM coalesce(OLD.phone, '')
       AND d.status IN ('queued', 'skipped') AND d.provider_id IS NULL AND d.first_attempt_at IS NULL
     RETURNING d.id, d.entity_id, d.status

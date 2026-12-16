@@ -24,7 +24,7 @@ async function migrate() {
 
 const org = "org_direct", otherOrg = "org_other", actor = "user_finance";
 const clientId = "20000000-0000-4000-8000-000000000001", otherClientId = "20000000-0000-4000-8000-000000000002";
-const contactId = "40000000-0000-4000-8000-000000000001", noEmailContactId = "40000000-0000-4000-8000-000000000002";
+const contactId = "40000000-0000-4000-8000-000000000001", noEmailContactId = "40000000-0000-4000-8000-000000000002", caraContactId = "40000000-0000-4000-8000-000000000003";
 const projectId = "50000000-0000-4000-8000-000000000001", usdProjectId = "50000000-0000-4000-8000-000000000002";
 const archivedProjectId = "50000000-0000-4000-8000-000000000003", otherClientProjectId = "50000000-0000-4000-8000-000000000004";
 const kampalaToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Kampala" }).format(new Date());
@@ -66,6 +66,8 @@ async function main() {
     INSERT INTO clients(id,organization_id,kind,display_name,legal_name) VALUES ('${clientId}','${org}','company','Acme','Acme Holdings Ltd'),('${otherClientId}','${org}','company','Other','Other Ltd');
     INSERT INTO client_contacts(id,organization_id,client_id,name,email,phone,is_primary,whatsapp_consent_at,whatsapp_consent_source) VALUES ('${contactId}','${org}','${clientId}','Ann','ann@example.test','+256700000001',true,now(),'Signed consent form on file');
     INSERT INTO client_contacts(id,organization_id,client_id,name,phone) VALUES ('${noEmailContactId}','${org}','${clientId}','Bob','+256700000009');
+    -- Cara has consent, so she also gets WhatsApp; Dan shares Ann's phone, so he must not get a duplicate.
+    INSERT INTO client_contacts(id,organization_id,client_id,name,phone,whatsapp_consent_at,whatsapp_consent_source) VALUES ('${caraContactId}','${org}','${clientId}','Cara','+256700000003',now(),'Asked to be copied, call 1 Dec'),(gen_random_uuid(),'${org}','${clientId}','Dan','+256700000001',now(),'Shares the office phone');
     INSERT INTO projects(id,organization_id,client_id,code,name,division,currency,status) VALUES
       ('${projectId}','${org}','${clientId}','P-1','Office fit-out','interiors','UGX','planned'),
       ('${usdProjectId}','${org}','${clientId}','P-2','Website','tech','USD','active'),
@@ -110,9 +112,13 @@ async function main() {
   //    approved invoice template (its quotation slot carries the invoice title).
   const all = (await client.query<{ channel: string; recipient: string; payload: Record<string, unknown> & { template: string; document: DocumentSnapshot } }>(
     "SELECT channel,recipient,payload FROM delivery_intents WHERE organization_id=$1 AND entity_type='invoice' AND entity_id=$2 ORDER BY channel", [org, p.id])).rows;
-  assert.deepEqual(all.map((r) => r.channel), ["email", "whatsapp"]);
+  assert.deepEqual(all.map((r) => r.channel), ["email", "whatsapp", "whatsapp"]);
   const intents = all.filter((r) => r.channel === "email");
-  const whatsapp = all.find((r) => r.channel === "whatsapp")!;
+  const whatsapp = all.find((r) => r.channel === "whatsapp" && !r.payload.contactId)!;
+  // Other consented contacts get their own copy (Bob has no consent; Dan shares Ann's number).
+  const copies = all.filter((r) => r.channel === "whatsapp" && r.payload.contactId);
+  assert.deepEqual(copies.map((r) => [r.recipient, r.payload.contactId, r.payload.consentSource, r.payload.invoice]), [["+256700000003", caraContactId, "Asked to be copied, call 1 Dec", issued.number]]);
+  assert.equal((await client.query("SELECT 1 FROM automation_outbox WHERE idempotency_key=$1", [`sales/${org}/invoice/${p.id}/whatsapp/contact/${caraContactId}`])).rows.length, 1);
   assert.equal(whatsapp.recipient, "+256700000001");
   assert.equal(whatsapp.payload.template, "calacot_invoice_ready");
   assert.equal(whatsapp.payload.approved, true);
@@ -153,7 +159,7 @@ async function main() {
   const again = await create(p);
   assert.deepEqual(again, { id: p.id, number: issued.number, already: true });
   assert.equal((await client.query("SELECT 1 FROM invoices WHERE organization_id=$1", [org])).rows.length, 1);
-  assert.equal((await client.query("SELECT 1 FROM delivery_intents WHERE entity_id=$1", [p.id])).rows.length, 2);
+  assert.equal((await client.query("SELECT 1 FROM delivery_intents WHERE entity_id=$1", [p.id])).rows.length, 3);
   await rejects({ ...p, projectId: usdProjectId, currency: "USD" }, "invoice_key_conflict");
   await rejects(p, "invoice_key_conflict", otherOrg);
   const changedLines = { ...p, items: [p.items[0]] };
@@ -168,12 +174,15 @@ async function main() {
   const afterPayment = (await client.query<{ channel: string; template: string | null; kind: string | null }>(
     "SELECT channel,payload->>'template' AS template,payload->>'notificationKind' AS kind FROM delivery_intents WHERE entity_id=$1 ORDER BY created_at", [p.id])).rows;
   assert.deepEqual(afterPayment.filter((r) => r.template === "payment-confirmation-v1").map((r) => r.channel), ["email"]);
-  const receipts = (await client.query<{ recipient: string }>("SELECT recipient FROM delivery_intents WHERE entity_id=$1 AND channel='whatsapp' AND payload->>'notificationKind'='payment-receipt'", [p.id])).rows;
-  assert.deepEqual(receipts.map((r) => r.recipient), ["+256700000001"]);
-  assert.equal(afterPayment.filter((r) => r.kind === "payment-receipt").length, 1);
+  const receipts = (await client.query<{ recipient: string }>("SELECT recipient FROM delivery_intents WHERE entity_id=$1 AND channel='whatsapp' AND payload->>'notificationKind'='payment-receipt' ORDER BY recipient", [p.id])).rows;
+  assert.deepEqual(receipts.map((r) => r.recipient), ["+256700000001", "+256700000003"]);
+  assert.equal(afterPayment.filter((r) => r.kind === "payment-receipt").length, 2);
   // A phone change retargets unsent WhatsApp messages of a direct invoice, as for quotation invoices.
   await client.query("UPDATE client_contacts SET phone='+256700000002' WHERE id=$1", [contactId]);
-  assert.deepEqual((await client.query<{ recipient: string }>("SELECT DISTINCT recipient FROM delivery_intents WHERE entity_id=$1 AND channel='whatsapp'", [p.id])).rows.map((r) => r.recipient), ["+256700000002"]);
+  assert.deepEqual((await client.query<{ recipient: string }>("SELECT DISTINCT recipient FROM delivery_intents WHERE entity_id=$1 AND channel='whatsapp' ORDER BY recipient", [p.id])).rows.map((r) => r.recipient), ["+256700000002", "+256700000003"]);
+  // Changing Cara's phone moves only her copies.
+  await client.query("UPDATE client_contacts SET phone='+256700000004' WHERE id=$1", [caraContactId]);
+  assert.deepEqual((await client.query<{ recipient: string }>("SELECT DISTINCT recipient FROM delivery_intents WHERE entity_id=$1 AND channel='whatsapp' ORDER BY recipient", [p.id])).rows.map((r) => r.recipient), ["+256700000002", "+256700000004"]);
   await client.query("UPDATE client_contacts SET phone='+256700000001',whatsapp_consent_at=now(),whatsapp_consent_source='Signed consent form on file' WHERE id=$1", [contactId]);
   // Direct invoices issued before 0033 have no delivery contact: it can be set once, and not changed after.
   await client.query("ALTER TABLE invoices DISABLE TRIGGER sales_invoice_immutable");
