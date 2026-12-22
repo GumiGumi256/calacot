@@ -29,3 +29,13 @@ export async function DELETE(request: Request) {
   await db.execute(sql`DELETE FROM staff_push_subscriptions WHERE endpoint=${parsed.data.endpoint} AND organization_id=${ctx.organizationId} AND clerk_user_id=${ctx.actor}`);
   return new Response(null, { status: 204 });
 }
+
+/** Check the browser's existing subscription without silently registering or reassigning it. */
+export async function PUT(request: Request) {
+  const ctx = await staffContext(undefined, "fresh");
+  if (request.headers.get("origin") !== new URL(request.url).origin) return new Response("Forbidden", { status: 403 });
+  const parsed = z.object({ endpoint: z.string().max(2048).refine(validEndpoint) }).safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return new Response("Invalid subscription", { status: 400 });
+  const r = await db.execute(sql`SELECT 1 FROM staff_push_subscriptions WHERE endpoint=${parsed.data.endpoint} AND organization_id=${ctx.organizationId} AND clerk_user_id=${ctx.actor}`);
+  return new Response(null, { status: r.rows.length ? 204 : 404, headers: { "Cache-Control": "private, no-store" } });
+}

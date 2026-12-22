@@ -21,6 +21,7 @@
     "test:whatsapp-consent": "tsx scripts/verify-whatsapp-consent-db.ts && tsx scripts/verify-whatsapp-delivery-retry-db.ts",
     "test:direct-invoices": "tsx scripts/verify-direct-invoices-db.ts",
     "test:reminders": "tsx scripts/verify-reminders-db.ts",
+    "test:notification-experience": "tsx scripts/verify-notification-experience.mjs",
     "test:client-statement": "tsx scripts/verify-statement-db.ts",
     "test:withholding": "tsx scripts/verify-withholding-db.ts",
     "test:withholding-accounting": "tsx scripts/verify-withholding-accounting-db.mts",

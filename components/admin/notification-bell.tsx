@@ -2,9 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Bell, BellRing, CheckCheck } from "lucide-react";
+import { Bell, BellRing, CheckCheck, AlertTriangle } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 type Item = { id: string; at: string; title: string; description: string; href: string };
+type DeviceState = "checking" | "enabled" | "disabled" | "blocked" | "unsupported" | "error";
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+function decodeKey(value: string) {
+  return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)), c => c.charCodeAt(0));
+}
+function matchesKey(subscription: PushSubscription, value: string) {
+  const current = subscription.options.applicationServerKey;
+  const wanted = decodeKey(value);
+  return !!current && new Uint8Array(current).length === wanted.length && new Uint8Array(current).every((byte, i) => byte === wanted[i]);
+}
+
 
 export function NotificationBell() {
   const [items, setItems] = useState<Item[]>([]);
@@ -13,29 +25,47 @@ export function NotificationBell() {
   const [error, setError] = useState(false);
   // Known at build time, so push setup does not depend on the feed request succeeding.
   const [pushKey, setPushKey] = useState<string | null>(process.env.NEXT_PUBLIC_WEB_PUSH_KEY || null);
-  const [subscribed, setSubscribed] = useState(false);
+  const [deviceState, setDeviceState] = useState<DeviceState>("checking");
+  const [busy, setBusy] = useState<"toggle" | "test" | null>(null);
+  const [testMessage, setTestMessage] = useState("");
+  const busyRef = useRef(false);
   const [pushError, setPushError] = useState("");
   const panel = useRef<HTMLDivElement>(null);
 
   const refresh = useCallback(async () => {
     try {
       const response = await fetch("/api/notifications", { cache: "no-store" });
-      if (!response.ok) throw new Error("unavailable");
       const data: { items: Item[]; seen: string[]; pushPublicKey: string | null } = await response.json();
+      if (typeof data.pushPublicKey === "string" || data.pushPublicKey === null) setPushKey(data.pushPublicKey);
+      if (!response.ok) throw new Error("unavailable");
       setSeen(data.seen);
-      if (data.pushPublicKey) setPushKey(data.pushPublicKey);
       setItems(data.items);
       setError(false);
     } catch { setError(true); }
   }, []);
 
+  const syncDevice = useCallback(async () => {
+    if (busyRef.current) return;
+    if (!pushSupported()) { setDeviceState("unsupported"); return; }
+    if (Notification.permission === "denied") { setDeviceState("blocked"); return; }
+    if (Notification.permission !== "granted") { setDeviceState("disabled"); return; }
+    try {
+      const registration = await navigator.serviceWorker.getRegistration("/");
+      const sub = await registration?.pushManager.getSubscription();
+      if (busyRef.current) return;
+      if (!sub || (pushKey && !matchesKey(sub, pushKey))) { setDeviceState("disabled"); return; }
+      const response = await fetch("/api/notifications/subscription", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+      if (!busyRef.current) setDeviceState(response.ok ? "enabled" : response.status === 404 ? "disabled" : "error");
+    } catch { if (!busyRef.current) setDeviceState("error"); }
+  }, [pushKey]);
+
   useEffect(() => {
-    if ("serviceWorker" in navigator && "PushManager" in window) void navigator.serviceWorker.getRegistration("/notification-worker.js").then(async r => {
-      const sub = await r?.pushManager.getSubscription();
-      if (!sub) return;
-      const response = await fetch("/api/notifications/subscription", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
-      setSubscribed(response.ok);
-    }).catch(() => setSubscribed(false));
+    void syncDevice();
+    const focus = () => { void syncDevice(); void refresh(); };
+    window.addEventListener("focus", focus);
+    return () => window.removeEventListener("focus", focus);
+  }, [syncDevice, refresh]);
+  useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => void refresh(), 30000);
     return () => window.clearInterval(timer);
@@ -56,32 +86,65 @@ export function NotificationBell() {
     } catch { setError(true); void refresh(); }
   };
   const togglePush = async () => {
-    setPushError("");
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy("toggle"); setPushError(""); setTestMessage("");
     try {
-      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error("Push alerts are not supported in this browser.");
-      if (!subscribed && !pushKey) throw new Error("Push alerts are not configured yet.");
-      if (!subscribed && await Notification.requestPermission() !== "granted") throw new Error("Allow notifications in your browser settings to enable alerts.");
-      const registration = await navigator.serviceWorker.register("/notification-worker.js");
+      if (!pushSupported()) throw new Error("Push alerts are not supported in this browser.");
+      const isEnabled = deviceState === "enabled";
+      if (!isEnabled && !pushKey) throw new Error("Push alerts are not configured yet.");
+      if (!isEnabled && await Notification.requestPermission() !== "granted") {
+        setDeviceState(Notification.permission === "denied" ? "blocked" : "disabled");
+        throw new Error("Allow notifications in your browser settings to enable alerts.");
+      }
+      await navigator.serviceWorker.register("/notification-worker.js");
+      // register() may return an installing worker. A subscription needs an active worker.
+      const registration = await navigator.serviceWorker.ready;
       let sub = await registration.pushManager.getSubscription();
-      if (subscribed && sub) {
+      if (isEnabled && sub) {
         const response = await fetch("/api/notifications/subscription", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
         if (!response.ok) throw new Error("Could not turn off push alerts.");
-        await sub.unsubscribe(); setSubscribed(false); return;
+        await sub.unsubscribe(); setDeviceState("disabled"); return;
       }
       if (!pushKey) throw new Error("Push alerts are not configured yet.");
-      const key = Uint8Array.from(atob(pushKey.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - pushKey.length % 4) % 4)), c => c.charCodeAt(0));
-      sub ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      if (sub && !matchesKey(sub, pushKey)) { await sub.unsubscribe(); sub = null; }
+      sub ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeKey(pushKey) });
       const response = await fetch("/api/notifications/subscription", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
       if (!response.ok) throw new Error("Could not save this device. Please try again.");
-      setSubscribed(true);
+      setDeviceState("enabled");
+      setTestMessage("Device registered. Send a test to verify delivery.");
     } catch (e) { setPushError(e instanceof Error ? e.message : "Could not change push alerts."); }
+    finally { busyRef.current = false; setBusy(null); void syncDevice(); }
+  };
+  const testPush = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy("test"); setPushError(""); setTestMessage("");
+    try {
+      const registration = await navigator.serviceWorker.getRegistration("/");
+      const sub = await registration?.pushManager.getSubscription();
+      if (!sub || Notification.permission !== "granted") throw new Error("Enable push alerts on this device first.");
+      const response = await fetch("/api/notifications/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+      const result = await response.json().catch(() => null);
+      if (response.status === 410) {
+        await sub.unsubscribe();
+        setDeviceState("disabled");
+      }
+      if (!response.ok) throw new Error(result?.message || "Could not send a test notification.");
+      setTestMessage(result?.message || "Test accepted by the push service. Check your device.");
+    } catch (e) { setPushError(e instanceof Error ? e.message : "Could not send a test notification."); }
+    finally { busyRef.current = false; setBusy(null); void syncDevice(); }
   };
   const unread = items.filter(item => !seen.includes(item.id)).length;
-  // Only offer push when this browser supports it and the site has a push key (or the device is already subscribed).
-  const pushAvailable = typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && (!!pushKey || subscribed);
+  const pushWarning = deviceState !== "checking" && deviceState !== "enabled";
+  const canEnable = !!pushKey && (deviceState === "disabled" || deviceState === "error");
+  const statusText = deviceState === "checking" ? "Checking this device…" : deviceState === "enabled" ? "Push alerts enabled on this device" :
+    deviceState === "blocked" ? "Notifications blocked — allow them in your browser’s site settings." :
+    deviceState === "unsupported" ? "This browser cannot receive push alerts. On iPhone or iPad, add Calacot to the Home Screen and open it there." :
+    !pushKey ? "Push alerts are not configured. Contact an administrator." :
+    deviceState === "error" ? "Could not verify this device. Try enabling alerts again." :
+    "Push alerts are off. Enable them to receive important updates when Calacot is closed.";
   return <div className="relative" ref={panel}>
-    <button type="button" aria-label={`Notifications${unread ? `, ${unread} unread` : ""}`} aria-expanded={open} onClick={() => setOpen(!open)} className="relative inline-flex size-9 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-      <Bell className="size-4" />{unread > 0 && <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs leading-none font-bold text-primary-foreground">{unread > 99 ? "99+" : unread}</span>}
+    <button type="button" aria-label={`Notifications${unread ? `, ${unread} unread` : ""}${pushWarning ? ", push alerts not enabled on this device" : ""}`} title={pushWarning ? "Push alerts are off or unavailable" : "Notifications"} aria-expanded={open} onClick={() => { setOpen(!open); if (!open) { void syncDevice(); void refresh(); } }} className="relative inline-flex size-9 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+      <Bell className="size-4" />{pushWarning && <span aria-hidden="true" className="absolute -bottom-0.5 -left-0.5 rounded-full bg-background p-0.5"><AlertTriangle className="size-3 text-destructive" /></span>}{unread > 0 && <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-xs leading-none font-bold text-primary-foreground">{unread > 99 ? "99+" : unread}</span>}
     </button>
     {/* Phones: a sheet pinned under the header, inset from both screen edges. Larger screens: a dropdown under the bell. */}
     {open && <div role="dialog" aria-label="Notifications" className="fixed inset-x-3 top-16 z-50 flex max-h-[calc(100dvh-5rem)] flex-col overflow-hidden rounded-xl border border-card-edge bg-brand-white text-foreground shadow-(--elevation-3) dark:bg-popover dark:text-popover-foreground sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:max-h-[32rem] sm:w-96">
@@ -97,10 +160,20 @@ export function NotificationBell() {
               <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{item.title}{!seen.includes(item.id) && <span className="sr-only"> (unread)</span>}</span><span className="block text-xs break-words text-muted-foreground">{item.description}</span><time className="mt-1 block text-xs text-muted-foreground" dateTime={item.at} title={new Date(item.at).toLocaleString()}>{ago(item.at)}</time></span>
             </Link></li>)}</ul>}
       </div>
-      {pushAvailable && <div className="border-t border-card-edge">
-        <button type="button" className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left text-xs text-muted-foreground hover:bg-brand-primary-100/60 hover:text-foreground dark:hover:bg-accent" onClick={() => void togglePush()}><BellRing className="size-4 shrink-0" aria-hidden="true" /> {subscribed ? "Turn off push alerts on this device" : "Get push alerts on this device"}</button>
-        {pushError && <p role="alert" className="px-4 pb-3 text-xs text-destructive">{pushError}</p>}
-      </div>}
+      <div className="shrink-0 border-t border-card-edge px-4 py-3 space-y-2">
+        <div className="flex items-start gap-2">
+          {pushWarning ? <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" /> : <BellRing className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+          <p role="status" className="text-xs text-foreground">{statusText}</p>
+        </div>
+        {canEnable && <Button type="button" size="sm" fullWidth loading={busy === "toggle"} disabled={busy !== null} onClick={() => void togglePush()}>Enable push alerts</Button>}
+        {deviceState === "enabled" && <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" loading={busy === "test"} disabled={busy !== null} onClick={() => void testPush()}>Send test notification</Button>
+          <Button type="button" size="sm" variant="ghost" loading={busy === "toggle"} disabled={busy !== null} onClick={() => void togglePush()}>Turn off</Button>
+        </div>}
+        {deviceState === "blocked" && <Button type="button" size="sm" variant="outline" onClick={() => void syncDevice()}>Check again</Button>}
+        {pushError && <p role="alert" className="text-xs text-destructive">{pushError}</p>}
+        {testMessage && <p role="status" className="text-xs text-muted-foreground">{testMessage}</p>}
+      </div>
     </div>}
   </div>;
 }
