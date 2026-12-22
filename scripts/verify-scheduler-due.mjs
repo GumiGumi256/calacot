@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { SAFETY_CRON, shouldRun } from "../deployment/shared/due-gate.mjs";
+import { notificationGate } from "../deployment/notification-scheduler/worker.mjs";
 
 const minute = Date.UTC(2026, 11, 12, 10, 7), topOfHour = Date.UTC(2026, 11, 12, 10, 0);
 const tick = (scheduledTime, cron = "* * * * *") => ({ cron, scheduledTime });
@@ -24,11 +25,18 @@ for (const env of [kv(null), kv("garbage"), {}, { SCHEDULER_STATE: { get: async 
   assert.equal((await shouldRun("sales", tick(topOfHour), env)).run, true);
 }
 
-// The three wrangler configs must list the gate's safety cron.
+// Notification safety runs on the same minute tick, including when KV says idle.
+assert.deepEqual(await notificationGate(tick(Date.UTC(2026, 11, 12, 12, 17)), kv("none")), { run: true, reason: "safety" });
+assert.deepEqual(await notificationGate(tick(Date.UTC(2026, 11, 12, 12, 18)), kv("none")), { run: false, reason: "idle" });
+assert.deepEqual(await notificationGate(tick(Date.UTC(2026, 11, 12, 13, 17)), kv("none")), { run: false, reason: "idle" });
+
+// Care and sales use two crons. Notifications use one.
 const { readFile } = await import("node:fs/promises");
 for (const name of ["customer-care", "sales", "notification"]) {
   const config = await readFile(`deployment/${name}-scheduler/wrangler.jsonc`, "utf8");
-  assert.ok(config.includes(`"${SAFETY_CRON}"`), `${name} scheduler is missing the safety cron`);
+  assert.ok(config.includes('"* * * * *"'), `${name} scheduler is missing the minute cron`);
+  if (name === "notification") assert.ok(!config.includes(`"${SAFETY_CRON}"`), "notification should use its single minute tick");
+  else assert.ok(config.includes(`"${SAFETY_CRON}"`), `${name} scheduler is missing the safety cron`);
   assert.ok(config.includes('"binding": "SCHEDULER_STATE"'), `${name} scheduler is missing the KV binding`);
 }
 

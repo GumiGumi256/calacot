@@ -5,8 +5,8 @@
   "compatibility_date": "2026-10-14",
   "workers_dev": false,
   // Ticks every minute but calls the app only when SCHEDULER_STATE says work is due
-  // (deployment/shared/due-gate.mjs). The second cron is the safety run; keep it equal to SAFETY_CRON.
-  "triggers": { "crons": ["* * * * *", "17 */3 * * *"] },
+  // (deployment/shared/due-gate.mjs). The same minute tick performs the three-hour safety run.
+  "triggers": { "crons": ["* * * * *"] },
   // Shared by all three schedulers: the calacot-scheduler-state namespace.
   "kv_namespaces": [{ "binding": "SCHEDULER_STATE", "id": "d78dcc99d10a4aa081b88bbda3459b79" }],
   "vars": { "NOTIFICATION_WORKER_URL": "https://www.calacot.com/api/notifications/worker" },
