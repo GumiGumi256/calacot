@@ -20,7 +20,7 @@ come (`deployment/shared/due-gate.mjs`), so an idle Neon database is left asleep
 
 Safety nets:
 
-- `17 */3 * * *` always calls the app, in case a KV write was lost.
+- Every three hours at minute 17, the app is called in case a KV write was lost. Customer-care and sales use a separate `17 */3 * * *` trigger; the notification worker uses its existing minute tick for both checks to fit the five-trigger Free account limit.
 - A missing or unreadable key, or no KV binding, calls the app once an hour (minute 0).
 - Without the `SCHEDULER_KV_*` variables the app publishes nothing, so the schedulers run hourly.
 
