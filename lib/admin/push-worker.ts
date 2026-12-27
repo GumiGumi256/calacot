@@ -46,7 +46,12 @@ export async function runPushWorker() {
         sent++;
       } catch (error) {
         const status = (error as { statusCode?: number }).statusCode;
-        if (status === 404 || status === 410) await db.execute(sql`DELETE FROM staff_push_subscriptions WHERE endpoint=${sub.endpoint}`);
+        if (status === 404 || status === 410) {
+          // The registration may have been replaced while this provider request was in flight.
+          // Never delete a different owner or newer key pair for the same endpoint.
+          await db.execute(sql`DELETE FROM staff_push_subscriptions WHERE endpoint=${sub.endpoint} AND organization_id=${org} AND clerk_user_id=${sub.clerk_user_id} AND p256dh=${sub.p256dh} AND auth=${sub.auth}`);
+          console.info("staff_push_subscription_expired", { status });
+        }
         else {
           console.warn("staff_push_delivery_failed", { status: status ?? "unknown" });
           for (const item of claimed) await db.execute(sql`DELETE FROM staff_push_deliveries WHERE endpoint=${sub.endpoint} AND event_id=${item.id}`);

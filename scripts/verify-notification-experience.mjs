@@ -2,6 +2,31 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import { buildPushPayload, testPushPayload } from "../lib/admin/push-payload.ts";
+import { CLOSED_REFRESH_MS, OPEN_REFRESH_MS, FOCUS_REFRESH_MS, refreshDue, subscriptionVerification, createVerificationGate, NOTIFICATIONS_CHANGED, SUBSCRIPTION_MISSING } from "../lib/admin/notification-client.ts";
+
+// Closed bells allow Neon to suspend, hidden tabs never poll. Opening/push can refresh immediately.
+assert.ok(CLOSED_REFRESH_MS > 5 * 60_000);
+assert.equal(refreshDue(false, null, 1000, 0), false);
+assert.equal(refreshDue(false, 0, CLOSED_REFRESH_MS * 2, CLOSED_REFRESH_MS), false);
+assert.equal(refreshDue(true, null, 1000, CLOSED_REFRESH_MS), true);
+assert.equal(refreshDue(true, 0, CLOSED_REFRESH_MS - 1, CLOSED_REFRESH_MS), false);
+assert.equal(refreshDue(true, 0, CLOSED_REFRESH_MS, CLOSED_REFRESH_MS), true);
+assert.equal(refreshDue(true, 0, OPEN_REFRESH_MS, OPEN_REFRESH_MS), true);
+assert.equal(refreshDue(true, 0, FOCUS_REFRESH_MS - 1, FOCUS_REFRESH_MS), false);
+assert.equal(refreshDue(true, 1000, 1000, 0), true);
+// A temporary 404 from auth/Clerk is not the same as an explicitly absent DB registration.
+assert.equal(await subscriptionVerification(new Response(null, { status: 204 })), "enabled");
+assert.equal(await subscriptionVerification(Response.json({ code: SUBSCRIPTION_MISSING }, { status: 404 })), "repair");
+assert.equal(await subscriptionVerification(new Response("Not Found", { status: 404 })), "unverified");
+assert.equal(await subscriptionVerification(Response.json({ code: "not_found" }, { status: 404 })), "unverified");
+assert.equal(await subscriptionVerification(new Response(null, { status: 503 })), "unverified");
+assert.equal(await subscriptionVerification(new Response("Sign in", { status: 200 })), "unverified");
+const gate = createVerificationGate();
+const old = gate.begin(); gate.invalidate();
+assert.equal(gate.current(old), false);
+const fresh = gate.begin(); assert.equal(gate.current(fresh), true);
+assert.equal(gate.current(old), false);
+
 
 const whatsapp = buildPushPayload([{ id: "whatsapp:private-message-id", title: "Customer Jane: confidential text" }]);
 assert.equal(whatsapp.title, "New WhatsApp message");
@@ -20,7 +45,7 @@ assert.equal(buildPushPayload([{ id: "constructor:unsafe", title: "secret" }]).u
 assert.equal(testPushPayload.url, "/admin/dashboard");
 
 const handlers = {};
-let shown, opened, navigated, focused = false;
+let shown, opened, navigated, focused = false, refreshMessage, claimed = false;
 let windows = [];
 const context = {
   URL,
@@ -31,6 +56,7 @@ const context = {
   },
   clients: {
     matchAll: async () => windows,
+    claim: async () => { claimed = true; },
     openWindow: async url => { opened = url; },
   },
 };
@@ -40,7 +66,12 @@ async function fire(name, event) {
   handlers[name]({ ...event, waitUntil: work => { task = work; } });
   await task;
 }
+await fire("activate", {});
+assert.equal(claimed, true);
+windows = [{ postMessage: message => { refreshMessage = message; } }];
 await fire("push", { data: { json: () => whatsapp } });
+assert.equal(refreshMessage.type, NOTIFICATIONS_CHANGED);
+assert.equal(Object.keys(refreshMessage).length, 1);
 assert.equal(shown.title, "New WhatsApp message");
 assert.equal(shown.options.data.url, "/admin/customer-care");
 windows = [{ url: "https://www.calacot.com/admin/dashboard", navigate: async url => { navigated = url; return { focus: async () => { focused = true; } }; } }];
@@ -52,4 +83,4 @@ await fire("notificationclick", { notification: { data: { url: "https://evil.exa
 assert.equal(opened, "https://www.calacot.com/admin/dashboard");
 await fire("push", { data: { json: () => { throw new Error("invalid"); } } });
 assert.equal(shown.title, "Calacot");
-console.log("PASS: privacy-safe event labels, grouped alerts, safe destination, existing-tab navigation, external URL rejection and malformed payload fallback.");
+console.log("PASS: visibility-aware polling, stale check guard, explicit missing registration vs transient errors, push refresh, privacy-safe labels, safe navigation and invalid payload fallback.");
