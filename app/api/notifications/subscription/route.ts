@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/database/db";
 import { staffContext } from "@/lib/sales/permissions";
+import { SUBSCRIPTION_MISSING } from "@/lib/admin/notification-client";
 
 function validEndpoint(value: string) {
   try {
@@ -37,5 +38,7 @@ export async function PUT(request: Request) {
   const parsed = z.object({ endpoint: z.string().max(2048).refine(validEndpoint) }).safeParse(await request.json().catch(() => null));
   if (!parsed.success) return new Response("Invalid subscription", { status: 400 });
   const r = await db.execute(sql`SELECT 1 FROM staff_push_subscriptions WHERE endpoint=${parsed.data.endpoint} AND organization_id=${ctx.organizationId} AND clerk_user_id=${ctx.actor}`);
-  return new Response(null, { status: r.rows.length ? 204 : 404, headers: { "Cache-Control": "private, no-store" } });
+  const headers = { "Cache-Control": "private, no-store" };
+  return r.rows.length ? new Response(null, { status: 204, headers })
+    : Response.json({ code: SUBSCRIPTION_MISSING }, { status: 404, headers });
 }

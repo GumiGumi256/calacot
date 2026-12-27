@@ -9,10 +9,11 @@ function destination(value) {
 }
 // This worker only displays notifications (no cache/fetch interception). Activate updates promptly.
 self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
+self.addEventListener("activate", event => event.waitUntil(clients.claim()));
 self.addEventListener("push", event => {
   let data = {};
   try { data = event.data?.json() || {}; } catch { /* Use a generic message. */ }
-  event.waitUntil(self.registration.showNotification(
+  const display = self.registration.showNotification(
     typeof data.title === "string" ? data.title.slice(0, 100) : "Calacot",
     {
       body: typeof data.body === "string" ? data.body.slice(0, 240) : "You have a new notification.",
@@ -21,7 +22,12 @@ self.addEventListener("push", event => {
       renotify: true,
       data: { url: destination(data.url) },
     },
-  ));
+  );
+  // Nudge foreground bells to refresh without shipping any private content to tabs.
+  const refresh = clients.matchAll({ type: "window", includeUncontrolled: true }).then(windows => {
+    for (const window of windows) window.postMessage({ type: "calacot:notifications-changed" });
+  }).catch(() => {});
+  event.waitUntil(Promise.all([display, refresh]));
 });
 self.addEventListener("notificationclick", event => {
   event.notification.close();

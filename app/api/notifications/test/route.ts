@@ -39,8 +39,9 @@ export async function POST(request: Request) {
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
     if (status === 404 || status === 410) {
-      await db.execute(sql`DELETE FROM staff_push_subscriptions WHERE endpoint=${device.endpoint} AND organization_id=${ctx.organizationId} AND clerk_user_id=${ctx.actor}`);
-      return reply(410, "This device registration expired. Turn push alerts off and enable them again.");
+      await db.execute(sql`DELETE FROM staff_push_subscriptions WHERE endpoint=${device.endpoint} AND organization_id=${ctx.organizationId} AND clerk_user_id=${ctx.actor} AND p256dh=${device.p256dh} AND auth=${device.auth}`);
+      console.info("staff_push_subscription_expired", { status });
+      return reply(410, "This device registration expired. Reconnect alerts to restore delivery.");
     }
     console.warn("staff_push_test_failed", { status: status ?? "unknown" });
     return reply(503, "The push service could not accept the test. Try again in a minute.");
