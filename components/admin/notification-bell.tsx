@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useAuth } from "@clerk/nextjs";
 import { Bell, BellRing, CheckCheck, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CLOSED_REFRESH_MS, OPEN_REFRESH_MS, FOCUS_REFRESH_MS, DEVICE_VERIFY_MS, NOTIFICATIONS_CHANGED, refreshDue, subscriptionVerification, createVerificationGate } from "@/lib/admin/notification-client";
+import { CLOSED_REFRESH_MS, OPEN_REFRESH_MS, FOCUS_REFRESH_MS, DEVICE_VERIFY_MS, NOTIFICATIONS_CHANGED, refreshDue, subscriptionVerification, createVerificationGate, PUSH_PREFERENCE_KEY, parsePushPreference, missingPushState, canRepairPush, type PushPreference } from "@/lib/admin/notification-client";
 
 type Item = { id: string; at: string; title: string; description: string; href: string };
-type DeviceState = "checking" | "enabled" | "disabled" | "blocked" | "unsupported" | "repair" | "unverified";
+type DeviceState = "checking" | "recovering" | "enabled" | "disabled" | "blocked" | "unsupported" | "repair" | "unverified";
 const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 function decodeKey(value: string) {
   return Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - value.length % 4) % 4)), c => c.charCodeAt(0));
@@ -20,7 +21,46 @@ function matchesKey(subscription: PushSubscription, value: string) {
 }
 
 
+// Push subscriptions are origin-wide, not per tab or page. Keep the last consenting account.
+let memoryPreference: string | null = null;
+function readPreference(owner: string) {
+  let raw = memoryPreference;
+  try { raw = window.localStorage.getItem(PUSH_PREFERENCE_KEY); } catch { /* Private browser: session only. */ }
+  return parsePushPreference(raw, owner);
+}
+function savePreference(value: PushPreference) {
+  const raw = JSON.stringify(value);
+  memoryPreference = raw;
+  try {
+    if (window.localStorage.getItem(PUSH_PREFERENCE_KEY) !== raw) window.localStorage.setItem(PUSH_PREFERENCE_KEY, raw);
+  } catch { /* Session-only preference still works while the page is open. */ }
+}
+function withDeviceLock<T>(action: () => Promise<T>) {
+  // Serialize opt-in, repair and opt-out between tabs when supported.
+  return navigator.locks ? navigator.locks.request("calacot.push.device", action) : action();
+}
+async function activeRegistration() {
+  const registration = await navigator.serviceWorker.register("/notification-worker.js", { scope: "/" });
+  if (registration.active) return registration;
+  return new Promise<ServiceWorkerRegistration>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error("The notification worker is not ready. Please try again.")), 15000);
+    navigator.serviceWorker.ready.then(value => { window.clearTimeout(timer); resolve(value); }, error => { window.clearTimeout(timer); reject(error); });
+  });
+}
+async function submitSubscription(sub: PushSubscription, owner: string, repair: boolean) {
+  const response = await fetch("/api/notifications/subscription", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...sub.toJSON(), owner, repair }) });
+  if (response.status !== 204 || response.redirected) {
+    throw new Error(response.status === 409 ? "This device or account has changed. Reconnect alerts manually." : "Could not save this device. Please try again.");
+  }
+}
 export function NotificationBell() {
+  const { isLoaded, userId, orgId } = useAuth();
+  if (!isLoaded || !userId || !orgId) return null;
+  const owner = `${orgId}/${userId}`;
+  return <DeviceNotificationBell key={owner} owner={owner} />;
+}
+
+function DeviceNotificationBell({ owner }: { owner: string }) {
   const [items, setItems] = useState<Item[]>([]);
   const [seen, setSeen] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
@@ -28,6 +68,9 @@ export function NotificationBell() {
   // Known at build time, so push setup does not depend on the feed request succeeding.
   const [pushKey, setPushKey] = useState<string | null>(process.env.NEXT_PUBLIC_WEB_PUSH_KEY || null);
   const [deviceState, setDeviceState] = useState<DeviceState>("checking");
+  const [wanted, setWanted] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [busy, setBusy] = useState<"toggle" | "test" | null>(null);
   const [testMessage, setTestMessage] = useState("");
   const busyRef = useRef(false);
@@ -39,6 +82,7 @@ export function NotificationBell() {
   const verifyGate = useRef(createVerificationGate());
   const verifiedDevice = useRef<{ endpoint: string; key: string | null; at: number } | null>(null);
   const checkingDevice = useRef<number | null>(null);
+  const lastVerifyAttempt = useRef<{ endpoint: string; key: string | null; at: number } | null>(null);
 
   const refresh = useCallback(async (minimumAge = 0) => {
     if (feedRequest.current) return feedRequest.current;
@@ -63,30 +107,93 @@ export function NotificationBell() {
     if (busyRef.current || checkingDevice.current !== null || document.visibilityState !== "visible") return;
     const token = verifyGate.current.begin();
     checkingDevice.current = token;
-    const current = () => !busyRef.current && verifyGate.current.current(token);
+    const current = () => mounted.current && !busyRef.current && verifyGate.current.current(token);
     const update = (state: DeviceState) => { if (current()) setDeviceState(state); };
+    const remember = (endpoint: string) => {
+      if (!current()) return;
+      savePreference({ owner, enabled: true, endpoint, lastRepairAt: readPreference(owner)?.lastRepairAt ?? null });
+      setWanted(true);
+      verifiedDevice.current = { endpoint, key: pushKey, at: Date.now() };
+      update("enabled");
+    };
+    const recover = async (oldEndpoint: string | null) => {
+      // Only recover recorded consent, never prompt in the background, and serialize
+      // mutations with explicit enable/disable across tabs. Caller must have confirmed
+      // an existing stale endpoint has no server owner before requesting replacement.
+      if (!pushKey || !navigator.locks || !canRepairPush(readPreference(owner), Notification.permission, Date.now(), oldEndpoint)) return;
+      await withDeviceLock(async () => {
+        const saved = readPreference(owner);
+        if (!current() || !saved || !canRepairPush(saved, Notification.permission, Date.now(), oldEndpoint)) return;
+        const existing = await navigator.serviceWorker.getRegistration("/");
+        const local = await existing?.pushManager.getSubscription();
+        if (!current() || (local?.endpoint ?? null) !== oldEndpoint) return;
+        if (local) {
+          // Recheck inside the lock: an explicit opt-in in another tab may have claimed it.
+          const response = await fetch("/api/notifications/subscription", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: local.endpoint, owner }) });
+          if (!current() || await subscriptionVerification(response) !== "repair" || !current()) return;
+        }
+        savePreference({ ...saved, lastRepairAt: Date.now() });
+        update("recovering");
+        try {
+          if (local) {
+            await local.unsubscribe();
+            if (await existing?.pushManager.getSubscription()) { update("repair"); return; }
+          }
+          const active = await activeRegistration();
+          if (!current() || readPreference(owner)?.enabled !== true) return;
+          if (Notification.permission !== "granted") { update(missingPushState(readPreference(owner), Notification.permission)); return; }
+          if (await active.pushManager.getSubscription()) { update("repair"); return; }
+          const fresh = await active.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeKey(pushKey) });
+          if (!current() || readPreference(owner)?.enabled !== true) return;
+          await submitSubscription(fresh, owner, true);
+          remember(fresh.endpoint);
+        } catch {
+          // Some browsers require a direct gesture even when permission is granted.
+          // Keep consent; the user can reconnect explicitly without being shown "off".
+          update("repair");
+        }
+      });
+    };
     try {
+      const preference = readPreference(owner);
+      setWanted(preference?.enabled === true);
+      if (preference?.enabled === false) { verifiedDevice.current = null; update("disabled"); return; }
       if (!pushSupported()) { update("unsupported"); return; }
-      if (Notification.permission === "denied") { verifiedDevice.current = null; update("blocked"); return; }
-      if (Notification.permission !== "granted") { verifiedDevice.current = null; update("disabled"); return; }
+      if (Notification.permission !== "granted") {
+        verifiedDevice.current = null;
+        update(missingPushState(preference, Notification.permission));
+        return;
+      }
       const registration = await navigator.serviceWorker.getRegistration("/");
       const sub = await registration?.pushManager.getSubscription();
       if (!current()) return;
       if (registration && !registration.active && (registration.installing || registration.waiting)) { update("unverified"); return; }
-      if (!sub) { verifiedDevice.current = null; update("disabled"); return; }
+      if (!sub) {
+        verifiedDevice.current = null;
+        update(missingPushState(preference, Notification.permission));
+        await recover(null);
+        return;
+      }
       if (pushKey && !matchesKey(sub, pushKey)) { verifiedDevice.current = null; update("repair"); return; }
       const verified = verifiedDevice.current;
       if (!force && verified?.endpoint === sub.endpoint && verified.key === pushKey && Date.now() - verified.at < DEVICE_VERIFY_MS) {
         update("enabled"); return;
       }
-      const response = await fetch("/api/notifications/subscription", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+      const attempt = lastVerifyAttempt.current;
+      if (!force && attempt?.endpoint === sub.endpoint && attempt.key === pushKey && Date.now() - attempt.at < DEVICE_VERIFY_MS) return;
+      lastVerifyAttempt.current = { endpoint: sub.endpoint, key: pushKey, at: Date.now() };
+      const response = await fetch("/api/notifications/subscription", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint, owner }) });
       const result = await subscriptionVerification(response);
-      if (!current()) return;
-      verifiedDevice.current = result === "enabled" ? { endpoint: sub.endpoint, key: pushKey, at: Date.now() } : null;
-      update(result);
+      if (!current() || readPreference(owner)?.enabled === false) return;
+      if (result === "enabled") remember(sub.endpoint);
+      else {
+        verifiedDevice.current = null;
+        update(result === "conflict" ? "repair" : result);
+        if (result === "repair") await recover(sub.endpoint);
+      }
     } catch { if (current()) verifiedDevice.current = null; update("unverified"); }
     finally { if (checkingDevice.current === token) checkingDevice.current = null; }
-  }, [pushKey]);
+  }, [owner, pushKey]);
 
   useEffect(() => {
     const gate = verifyGate.current;
@@ -104,10 +211,20 @@ export function NotificationBell() {
       if (running) void running.then(() => refresh()); else void refresh();
     };
     navigator.serviceWorker?.addEventListener("message", pushed);
+    navigator.serviceWorker?.addEventListener("controllerchange", focus);
+    const preferenceChanged = (event: StorageEvent) => {
+      if (event.key !== PUSH_PREFERENCE_KEY && event.key !== null) return;
+      // Observe opt-out from another tab immediately, even if a check is in flight.
+      gate.invalidate(); checkingDevice.current = null; verifiedDevice.current = null; lastVerifyAttempt.current = null;
+      void syncDevice();
+    };
+    window.addEventListener("storage", preferenceChanged);
     return () => {
       window.removeEventListener("focus", focus);
       document.removeEventListener("visibilitychange", focus);
       navigator.serviceWorker?.removeEventListener("message", pushed);
+      navigator.serviceWorker?.removeEventListener("controllerchange", focus);
+      window.removeEventListener("storage", preferenceChanged);
       gate.invalidate();
       checkingDevice.current = null;
     };
@@ -133,39 +250,67 @@ export function NotificationBell() {
       if (!response.ok) throw new Error();
     } catch { setError(true); void refresh(); }
   };
-  const togglePush = async () => {
+  const togglePush = async (enable: boolean) => {
     if (busyRef.current) return;
-    verifyGate.current.invalidate(); checkingDevice.current = null; verifiedDevice.current = null;
+    verifyGate.current.invalidate(); checkingDevice.current = null; verifiedDevice.current = null; lastVerifyAttempt.current = null;
     busyRef.current = true; setBusy("toggle"); setPushError(""); setTestMessage("");
     try {
-      if (!pushSupported()) throw new Error("Push alerts are not supported in this browser.");
-      const isEnabled = deviceState === "enabled";
-      if (!isEnabled && !pushKey) throw new Error("Push alerts are not configured yet.");
-      if (!isEnabled && await Notification.requestPermission() !== "granted") {
-        setDeviceState(Notification.permission === "denied" ? "blocked" : "disabled");
-        throw new Error("Allow notifications in your browser settings to enable alerts.");
+      if (enable) {
+        if (!pushSupported()) throw new Error("Push alerts are not supported in this browser.");
+        if (!pushKey) throw new Error("Push alerts are not configured yet.");
+        // Permission prompts must be initiated directly from the user's gesture.
+        if (await Notification.requestPermission() !== "granted") {
+          setDeviceState(missingPushState(readPreference(owner), Notification.permission));
+          throw new Error("Allow notifications in your browser settings to enable alerts.");
+        }
       }
-      if (!isEnabled) await navigator.serviceWorker.register("/notification-worker.js");
-      // A subscription needs an active worker; fail visibly rather than staying busy forever.
-      const registration = await new Promise<ServiceWorkerRegistration>((resolve, reject) => {
-        const timer = window.setTimeout(() => reject(new Error("The notification worker is not ready. Please try again.")), 15000);
-        navigator.serviceWorker.ready.then(value => { window.clearTimeout(timer); resolve(value); }, error => { window.clearTimeout(timer); reject(error); });
+      await withDeviceLock(async () => {
+        if (!mounted.current) return;
+        const preference = readPreference(owner);
+        if (!enable) {
+          // A recovery may have registered a new endpoint just before this click.
+          // Delete both the saved and actual endpoint (DELETE is strictly owner-scoped),
+          // but don't unsubscribe a browser registration that is owned by another account.
+          const sub = pushSupported() ? await navigator.serviceWorker.getRegistration("/").then(r => r?.pushManager.getSubscription()).catch(() => null) : null;
+          let ownSubscription = false;
+          if (sub) {
+            const response = await fetch("/api/notifications/subscription", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint, owner }) });
+            ownSubscription = await subscriptionVerification(response) === "enabled";
+          }
+          const endpoints = new Set([preference?.endpoint, sub?.endpoint].filter((endpoint): endpoint is string => !!endpoint));
+          for (const endpoint of endpoints) {
+            const response = await fetch("/api/notifications/subscription", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint, owner }) });
+            if (response.status !== 204 || response.redirected) throw new Error("Could not turn off push alerts.");
+          }
+          if (!mounted.current) return;
+          // Do not overwrite another account's newer consent on a shared device.
+          if (readPreference(owner)) savePreference({ owner, enabled: false, endpoint: null, lastRepairAt: null });
+          else if (ownSubscription) savePreference({ owner, enabled: false, endpoint: null, lastRepairAt: null });
+          setWanted(false); setDeviceState("disabled");
+          if (ownSubscription && sub) await sub.unsubscribe().catch(() => false);
+          return;
+        }
+        if (!pushKey) throw new Error("Push alerts are not configured yet.");
+        // Persist the user's choice before attempting registration; a temporary failure is repair, not opt-out.
+        savePreference({ owner, enabled: true, endpoint: preference?.endpoint ?? null, lastRepairAt: null });
+        setWanted(true);
+        setDeviceState("repair");
+        const registration = await activeRegistration();
+        let sub = await registration.pushManager.getSubscription();
+        if (!mounted.current) return;
+        if (sub && (deviceState === "repair" || !matchesKey(sub, pushKey))) {
+          await sub.unsubscribe(); sub = await registration.pushManager.getSubscription();
+          if (sub) throw new Error("Could not renew the previous registration. Please try again.");
+        }
+        sub ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeKey(pushKey) });
+        if (!mounted.current) return;
+        await submitSubscription(sub, owner, false);
+        if (!mounted.current) return;
+        savePreference({ owner, enabled: true, endpoint: sub.endpoint, lastRepairAt: null });
+        verifiedDevice.current = { endpoint: sub.endpoint, key: pushKey, at: Date.now() };
+        setDeviceState("enabled");
+        setTestMessage("Device registered. Send a test to verify delivery.");
       });
-      let sub = await registration.pushManager.getSubscription();
-      if (isEnabled) {
-        if (!sub) { setDeviceState("disabled"); return; }
-        const response = await fetch("/api/notifications/subscription", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
-        if (response.status !== 204 || response.redirected) throw new Error("Could not turn off push alerts.");
-        await sub.unsubscribe(); setDeviceState("disabled"); return;
-      }
-      if (!pushKey) throw new Error("Push alerts are not configured yet.");
-      if (sub && (deviceState === "repair" || !matchesKey(sub, pushKey))) { await sub.unsubscribe(); sub = null; }
-      sub ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeKey(pushKey) });
-      const response = await fetch("/api/notifications/subscription", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
-      if (response.status !== 204 || response.redirected) throw new Error("Could not save this device. Please try again.");
-      verifiedDevice.current = { endpoint: sub.endpoint, key: pushKey, at: Date.now() };
-      setDeviceState("enabled");
-      setTestMessage("Device registered. Send a test to verify delivery.");
     } catch (e) { setPushError(e instanceof Error ? e.message : "Could not change push alerts."); }
     finally { busyRef.current = false; setBusy(null); }
   };
@@ -190,14 +335,14 @@ export function NotificationBell() {
     finally { busyRef.current = false; setBusy(null); }
   };
   const unread = items.filter(item => !seen.includes(item.id)).length;
-  const pushWarning = deviceState !== "checking" && deviceState !== "enabled";
+  const pushWarning = deviceState !== "checking" && deviceState !== "recovering" && deviceState !== "enabled";
   const canEnable = !!pushKey && (deviceState === "disabled" || deviceState === "repair");
-  const statusText = deviceState === "checking" ? "Checking this device…" : deviceState === "enabled" ? "Push alerts enabled on this device" :
+  const statusText = deviceState === "checking" ? "Checking this device…" : deviceState === "recovering" ? "Reconnecting push alerts…" : deviceState === "enabled" ? "Push alerts enabled on this device" :
     deviceState === "blocked" ? "Notifications blocked — allow them in your browser’s site settings." :
     deviceState === "unsupported" ? "This browser cannot receive push alerts. On iPhone or iPad, add Calacot to the Home Screen and open it there." :
     !pushKey ? "Push alerts are not configured. Contact an administrator." :
     deviceState === "unverified" ? "Could not verify this device right now. Your alert setting has not been changed." :
-    deviceState === "repair" ? "This device registration needs repair. Reconnect to receive alerts." :
+    deviceState === "repair" ? (wanted ? "Alerts are still requested, but this device needs to reconnect." : "This device is not connected to push alerts. Connect to receive them.") :
     "Push alerts are off. Enable them to receive important updates when Calacot is closed.";
   return <div className="relative" ref={panel}>
     <button type="button" aria-label={`Notifications${unread ? `, ${unread} unread` : ""}${pushWarning ? ", push alerts need attention on this device" : ""}`} title={pushWarning ? "Push alerts need attention" : "Notifications"} aria-expanded={open} onClick={() => { setOpen(!open); if (!open) { void syncDevice(); void refresh(); } }} className="relative inline-flex size-9 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
@@ -222,11 +367,12 @@ export function NotificationBell() {
           {pushWarning ? <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" /> : <BellRing className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
           <p role="status" className="text-xs text-foreground">{statusText}</p>
         </div>
-        {canEnable && <Button type="button" size="sm" fullWidth loading={busy === "toggle"} disabled={busy !== null} onClick={() => void togglePush()}>{deviceState === "repair" ? "Reconnect alerts" : "Enable push alerts"}</Button>}
+        {canEnable && <Button type="button" size="sm" fullWidth loading={busy === "toggle"} disabled={busy !== null} onClick={() => void togglePush(true)}>{deviceState === "repair" ? "Reconnect alerts" : "Enable push alerts"}</Button>}
         {deviceState === "enabled" && <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" variant="outline" loading={busy === "test"} disabled={busy !== null} onClick={() => void testPush()}>Send test notification</Button>
-          <Button type="button" size="sm" variant="ghost" loading={busy === "toggle"} disabled={busy !== null} onClick={() => void togglePush()}>Turn off</Button>
+          <Button type="button" size="sm" variant="ghost" loading={busy === "toggle"} disabled={busy !== null} onClick={() => void togglePush(false)}>Turn off</Button>
         </div>}
+        {wanted && deviceState !== "enabled" && deviceState !== "disabled" && <Button type="button" size="sm" variant="ghost" loading={busy === "toggle"} disabled={busy !== null} onClick={() => void togglePush(false)}>Turn off alerts</Button>}
         {(deviceState === "blocked" || deviceState === "unverified") && <Button type="button" size="sm" variant="outline" onClick={() => void syncDevice(true)}>Check again</Button>}
         {pushError && <p role="alert" className="text-xs text-destructive">{pushError}</p>}
         {testMessage && <p role="status" className="text-xs text-muted-foreground">{testMessage}</p>}
@@ -247,3 +393,4 @@ function ago(at: string) {
   }
   return "";
 }
+
